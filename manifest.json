@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.38.1",
+  "version": "2.38.5",
   "date": "2026-12-06",
-  "notes": "Сигналы: можно выключать группы и уведомления Windows/Telegram; посты Telegram-каналов — только про игру и крафт",
-  "sha256": "4dd285e9642c5b34767364b966020aed6e7f4ec9615ccb808825e65d03691b56",
+  "notes": "Рынок: лот ищется по цене объявления и свойствам среди всех продавцов (и офлайн), похожие — среди продавцов онлайн",
+  "sha256": "a0d2fa7a29105078fe6b7c7a1ba94489ec21e82912a07d0f6fa5e2f540dc995a",
   "file": "index.html"
  },
- "signature": "f086bbca6838be121de9e5003289d4e32c8a9607c151b9e9f46e720be77c846c8522430655d3a67bf75411741fc233612464e20079001871c235ba9a88d76764",
+ "signature": "8309af905f26502df115228a5236e9ecf8a9a80c935134067fbdff91b575726aa2804c68d7df8ca8f0b43b17a48cc3fdd94c3547bd7721aee56fbe3d04f53e63",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
