@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.38.0";
+const APP_VERSION = "2.38.1";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2476,7 +2476,7 @@ async function collectCraftKb() {
     for (const u of links) {
       try { const html = await http(u, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html", "Accept-Language": "ru,en;q=0.8" }, minGap: 2 });
         const pg = kbParsePage(html, u), hash = md5(pg.sections.map(s => s.h + s.text).join("|")), old = S.craftKb.pages[u];
-        if (!old) { nNew++; if (Object.keys(S.craftKb.pages).length) { addAlert("craftkb", u, `📘 Новый гайд на ${host}: «${pg.title}»`, 9999, { url: u }); notify(`Новый гайд на ${host}: «${pg.title}»`).catch(() => {}); } }
+        if (!old) { nNew++; if (Object.keys(S.craftKb.pages).length && addAlert("craftkb", u, `📘 Новый гайд на ${host}: «${pg.title}»`, 9999, { url: u })) notify(`Новый гайд на ${host}: «${pg.title}»`).catch(() => {}); }
         else if (old.hash !== hash) { nUpd++; addAlert("craftkb-upd", u + hash, `📘 Обновлён гайд на ${host}: «${pg.title}»`, 9999, { url: u }); }
         S.craftKb.pages[u] = { ...pg, hash, first: old?.first || now(), ts: now(), upd: old && old.hash !== hash ? now() : old?.upd || null, site: host };
       } catch (e) { log(`База крафта ${u}: ${e.message}`); }
@@ -2491,10 +2491,11 @@ async function collectCraftKb() {
         const post = m.getAttribute("data-post"), text = (m.querySelector(".tgme_widget_message_text")?.innerText || m.querySelector(".tgme_widget_message_text")?.textContent || "").replace(/\s+\n/g, "\n").trim();
         if (!post || text.length < 40) continue;
         const dt = m.querySelector("time[datetime]")?.getAttribute("datetime"), date = dt && Date.parse(dt) ? Math.floor(Date.parse(dt) / 1000) : null;
+        if (!tgRelevant(text)) continue; // посты не про игру (жизнь автора, мемы) — не сигнал и не в базу знаний
         if (!S.craftKb.tg[post]) { nTg++; if (tgFilled) addAlert("craftkb-tg", post, `✈️ Новый пост в Telegram ${name}: «${text.slice(0, 80)}…»`, 9999, { url: `https://t.me/${post}` }); }
         S.craftKb.tg[post] = { text: text.slice(0, 6000), date, url: `https://t.me/${post}` };
       }
-      const keep = Object.entries(S.craftKb.tg).sort((a, b) => (b[1].date || 0) - (a[1].date || 0)).slice(0, 150); S.craftKb.tg = Object.fromEntries(keep);
+      const keep = Object.entries(S.craftKb.tg).filter(([, p]) => tgRelevant(p.text)).sort((a, b) => (b[1].date || 0) - (a[1].date || 0)).slice(0, 150); S.craftKb.tg = Object.fromEntries(keep);
     } catch (e) { log(`База крафта Telegram ${name}: ${e.message}`); }
   }
   // субтитры видео каналов-источников (несколько штук за проход, чтобы не нагружать YouTube)
@@ -3186,7 +3187,17 @@ const CAT_RU = { Currency: "Валюта", Fragments: "Фрагменты", Abys
 const catRu = c => CAT_RU[c] || c;
 const PF = { cat: "all", q: "", key: "ch24", dir: "desc", minVal: "", minList: "5", hideCorr: true, limit: 150 };
 
+// Группы сигналов: каждую можно выключить на вкладке «Сигналы» (выключенная не попадает в список и не шлёт уведомлений)
+const ALERT_GROUPS = [["build", "Билды и горячие видео", ["trend", "new", "hot"]], ["price", "Цены", ["price"]], ["trade", "Вотчлист торговли", ["trade"]],
+  ["metacraft", "Метовые крафты", ["metacraft"]], ["kb", "Гайды и видео по крафту", ["craftkb", "craftkb-upd", "craftkb-vid"]], ["tg", "Посты Telegram-каналов", ["craftkb-tg"]],
+  ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]]];
+const alertGroup = kind => (ALERT_GROUPS.find(g => g[2].includes(kind)) || [kind])[0];
+const alertOff = kind => !!S.cfg.alertsOff?.[alertGroup(kind)];
+// пост Telegram по теме: нужно хотя бы 2 игровых/крафтовых слова (русских или английских)
+const TG_TERMS = /(path of exile|\bpoe ?2?\b|пое|крафт|craft|сфер|orb\b|эссенц|essence|омен|omen|предзнамен|фрактур|fractur|осквер|desecrat|катализ|catalyst|аффикс|префикс|суффикс|affix|prefix|suffix|\bмод(ы|ов|ам|ах)?\b|\bmods?\b|\bilvl\b|\bтир|\btier|\bбаз[аыу]\b|\bbase\b|экзальт|exalt|хаос|chaos|\bdiv(ine)?s?\b|дивайн|божествен|регал|regal|аннул|annul|ваал|vaal|руна|рун[ыа]|rune|талисман|амулет|amulet|кольц|ring\b|пояс|belt|билд|build|лига|league|патч|patch|атлас|atlas|путев|waystone|табличк|скрижал|tablet|билд|возвыш|ascend|умени|skill gem|камн|gem\b|фарм|farm|трейд|trade|бартер|валют|currency)/gi;
+function tgRelevant(text) { const m = String(text || "").match(TG_TERMS); return new Set((m || []).map(x => x.toLowerCase())).size >= 2; }
 function addAlert(kind, key, msg, cooldownH = 12, extra = {}) {
+  if (alertOff(kind)) return false;
   const k = kind + ":" + key;
   if (S.alertKeys[k] && now() - S.alertKeys[k] < cooldownH * 3600) return false;
   S.alertKeys[k] = now(); S.alerts.push({ ts: now(), kind, msg, ...extra }); return true;
@@ -3246,7 +3257,7 @@ async function notify(text, opts = {}) {
   if (opts.group && n.telegramToken && n.telegramGroup)
     http(`https://api.telegram.org/bot${n.telegramToken}/sendMessage`, { body: { chat_id: n.telegramGroup, text: text.slice(0, 4000), disable_web_page_preview: true } }).catch(e => log("Telegram-группа: " + e.message));
   if (n.desktop && S.perm?.notifications === "granted") S.desktop.notification.show({ body: text.slice(0, 300) }).catch(e => log("уведомление: " + e.message));
-  if (n.telegramToken && n.telegramChat)
+  if (n.telegramToken && n.telegramChat && !n.telegramOff)
     http(`https://api.telegram.org/bot${n.telegramToken}/sendMessage`, { body: { chat_id: n.telegramChat, text: text.slice(0, 4000), disable_web_page_preview: true } }).catch(e => log("Telegram: " + e.message));
 }
 
@@ -6080,12 +6091,18 @@ const VIEWS = {
     ${moves.length ? `<div class="split" style="margin-top:12px"><div class="card"><h3>Поднялись</h3>${up.length ? mvTable(up) : '<p class="muted">—</p>'}</div><div class="card"><h3>Опустились</h3>${down.length ? mvTable(down) : '<p class="muted">—</p>'}</div></div>` : ""}`;
   },
   alerts() {
-    const a = [...S.alerts].reverse();
-    if (!a.length) return '<div class="empty">Сигналов пока нет.</div>';
-    const kinds = { trend: "Растёт", new: "Новый", hot: "Видео", price: "Цена", trade: "Вотчлист", metacraft: "Крафт", leak: "1.0" };
+    const off = S.cfg.alertsOff || {}, n = S.cfg.notify || {};
+    const set = `<details class="card" style="margin-bottom:10px" ${RXB.alOpen ? "open" : ""} id="al-set"><summary><b>⚙ Какие сигналы показывать и присылать</b> <span class="muted sm">${Object.values(off).filter(Boolean).length ? "выключено групп: " + Object.values(off).filter(Boolean).length : "все включены"}</span></summary>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 14px;margin-top:8px">${ALERT_GROUPS.map(([g, lab]) => `<label class="chk sm"><input type="checkbox" data-alg="${g}" ${off[g] ? "" : "checked"}> ${esc(lab)}</label>`).join("")}</div>
+      <p class="sm" style="margin-top:8px"><label class="chk"><input type="checkbox" id="al-desk" ${n.desktop ? "checked" : ""}> Всплывающие уведомления Windows</label>
+      ${n.telegramToken && n.telegramChat ? ` <label class="chk"><input type="checkbox" id="al-tg" ${n.telegramOff ? "" : "checked"}> Сообщения в Telegram</label>` : ""}</p>
+      <p class="muted sm">Выключенная группа не попадает в список и не присылает уведомлений. Telegram-каналы теперь дают сигнал только на посты про игру и крафт.</p></details>`;
+    const a = [...S.alerts].reverse().filter(x => !alertOff(x.kind));
+    if (!a.length) return set + '<div class="empty">Сигналов пока нет.</div>';
+    const kinds = { trend: "Растёт", new: "Новый", hot: "Видео", price: "Цена", trade: "Вотчлист", metacraft: "Крафт", leak: "1.0", craftkb: "Гайд", "craftkb-upd": "Гайд", "craftkb-vid": "Видео", "craftkb-tg": "Telegram", patch: "Патч", "patch-imp": "Патч", "patch-upd": "Патч", tree: "Дерево" };
     const byName = new Map(); for (const it of Object.values(S.prices.items || {})) if (it.icon && it.name && !byName.has(it.name.toLowerCase())) byName.set(it.name.toLowerCase(), it.icon);
     const withIcons = a.some(x => alertIcon(x, byName));
-    return `<div class="scroll"><table><tr><th class="n">Когда</th><th>Тип</th>${withIcons ? "<th></th>" : ""}<th>Сообщение</th></tr>${a.map(x => { const ic = withIcons ? alertIcon(x, byName) : null; return `<tr><td class="n muted">${ago(x.ts)}</td><td>${kinds[x.kind] || esc(x.kind)}</td>${withIcons ? `<td class="icell">${ic ? iconImg(ic, 32) : ""}</td>` : ""}
+    return set + `<div class="scroll"><table><tr><th class="n">Когда</th><th>Тип</th>${withIcons ? "<th></th>" : ""}<th>Сообщение</th></tr>${a.map(x => { const ic = withIcons ? alertIcon(x, byName) : null; return `<tr><td class="n muted">${ago(x.ts)}</td><td>${kinds[x.kind] || esc(x.kind)}</td>${withIcons ? `<td class="icell">${ic ? iconImg(ic, 32) : ""}</td>` : ""}
       <td style="white-space:pre-wrap">${esc(x.msg).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</td></tr>`; }).join("")}</table></div>`;
   },
   videos() {
@@ -6246,6 +6263,9 @@ $("#main").addEventListener("change", async e => {
     await writeJson("config.json", S.cfg); applyTabs(); }
   else if (e.target.dataset?.wayprop != null) { RXB.wp[e.target.dataset.wayprop] = e.target.value; render(); }
   else if (e.target.dataset?.rxtab != null) { const c = (S.cfg.rx ||= {}), set = new Set(c.tab || []), id = e.target.dataset.rxtab; e.target.checked ? set.add(id) : set.delete(id); c.tab = [...set]; await writeJson("config.json", S.cfg); render(); }
+  else if (e.target.dataset?.alg) { (S.cfg.alertsOff ||= {})[e.target.dataset.alg] = !e.target.checked; RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
+  else if (e.target.id === "al-desk") { S.cfg.notify.desktop = e.target.checked; if (e.target.checked && S.perm?.notifications !== "granted") S.desktop.notification?.requestPermission?.().then(r => { S.perm.notifications = r; }).catch(() => {}); RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
+  else if (e.target.id === "al-tg") { S.cfg.notify.telegramOff = !e.target.checked; RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
   else if (e.target.id === "tab-neg") { (S.cfg.rx ||= {}).tabNeg = e.target.checked; await writeJson("config.json", S.cfg); render(); }
   else if (e.target.dataset?.rxway != null) { const i = +e.target.dataset.rxway; e.target.checked ? RXB.way.add(i) : RXB.way.delete(i); render(); }
   else if (e.target.id === "nw-leaks") { NWS.leaks = e.target.checked; NWS.limit = 80; render(); }
@@ -6746,6 +6766,7 @@ async function start() {
   bindLeagueData(S.cfg.league !== "auto" ? S.cfg.league : null);
   S.loot = await readJson("lootfilter.json", {});
   const al = await readJson("alerts.json", { list: [], keys: {} }); S.alerts = al.list || []; S.alertKeys = al.keys || {};
+  S.alerts = S.alerts.filter(x => x.kind !== "craftkb-tg" || tgRelevant(x.msg.replace(/^✈️ Новый пост в Telegram \S+:/, ""))); // старые посты не по теме убираем
   S.myChar = await readJson("mychar.json", null);
   S.mt = await readJson("maptrack.json", { preps: [] });
   S.pc = await readJson("pc.json", { list: [] }); S.pc.list ||= [];
@@ -6839,7 +6860,8 @@ async function boot() {
     S.perm = await d.permissions.state().catch(() => S.perm); if (S.perm?.[FA] === "granted") return go(); show(S.perm);
   });
 }
-window.__radar = { relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
+document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; }, true);
+window.__radar = { tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
 </script>
