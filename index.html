@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.38.1";
+const APP_VERSION = "2.38.5";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2830,13 +2830,22 @@ function uniquesView(cls) {
       ${rxPack(rxItems).map((p, i) => `<div class="row" style="margin:6px 0;align-items:flex-start"><code style="flex:1;min-width:260px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;word-break:break-all">${esc(p.rx)}</code>
         <button class="gbtn" data-rxcopy="${esc(p.rx)}">копировать</button><div class="muted sm" style="flex-basis:100%">${i + 1}) ${p.labels.map(esc).join(" · ")}</div></div>`).join("")}</div>` : ""}`;
 }
+// Открыть ссылку в браузере. В приложении Claude у страницы нет «открыть во внешнем браузере» — работает только обычная ссылка, по которой нажал человек.
+// Поэтому: автономная версия — через сервер радара; иначе пробуем окно, а если браузер его не пустил — превращаем кнопку в ссылку «открыть →».
+async function openUrl(url, btn) {
+  if (S.standalone && typeof S.desktop?.shell?.openExternal === "function") { try { await S.desktop.shell.openExternal(url); return; } catch (e) {} }
+  let w = null; try { w = window.open(url, "_blank", "noopener"); } catch (e) {}
+  if (w || !btn) return;
+  const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.className = "gbtn"; a.textContent = (btn.textContent && !/Ищу/.test(btn.textContent) ? btn.textContent + " — " : "") + "открыть на трейде →";
+  btn.replaceWith(a);
+}
 async function openUniqueTrade(name, base, btn) {
   const lg = await league(), q = { query: { status: { option: BUY() }, name, type: base || undefined }, sort: { price: "asc" } };
   let url;
   try { btn.textContent = "Ищу…"; const s = await tradeSearch(q, lg);
     url = S.cfg.trade.siteUrl.replace("{league}", encodeURIComponent(lg)).replace("{qid}", s.id); btn.textContent = `открыто · ${s.total ?? "?"} лотов`; }
   catch (e) { url = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(lg)}?q=${encodeURIComponent(JSON.stringify(q))}`; btn.textContent = "открыто"; log("Уникальные · трейд: " + e.message); }
-  try { await S.desktop.shell.openExternal(url); } catch (e) { window.open(url, "_blank"); }
+  await openUrl(url, btn);
 }
 const MK = { ov: true, cls: "jewel", rar: "rare", unit: "div", open: false, busy: new Set(), tried: new Set() };
 function marketBandPanel(data) {
@@ -2902,7 +2911,7 @@ function marketView() {
       ${A.baseSummary.map(x => `<tr><td class="icell">${iconImg(x.icon, 40)}</td><td><b>${baseHtml(x.k)}</b></td><td class="n">${x.n}</td><td class="n">${x.med != null ? x.med.toFixed(2) : "—"} div</td><td class="n">${x.min != null ? x.min.toFixed(2) : "—"}</td>
         <td class="n">${x.ilvl || "—"}${x.ilvlMin && x.ilvlMin !== x.ilvl ? ` <span class="muted">(от ${x.ilvlMin})</span>` : ""}</td><td class="n">${x.sockets ?? "—"}</td><td class="n">${x.q ? x.q + "%" : "—"}</td></tr>`).join("")}</table></div>
       <p class="muted sm">Самые дешёвые лоты дороже порога: значит, такую базу с таким уровнем предмета покупают под крафт. Если нашли её на полу — не продавайте торговцу.</p></div>
-    <div class="card" style="margin-top:12px"><h3>Примеры</h3><div class="grid">${A.examples.map(x => `<div class="card"><div class="ex-head">${iconImg(x.icon, 56)}<div><b>${esc(x.raw)}</b> · ${baseHtml(x.base)}${x.ilvl ? ` · ур. ${x.ilvl}` : ""}${x.sockets ? ` · гнёзд ${x.sockets}` : ""}${x.quality ? ` · кач. ${x.quality}%` : ""}</div></div></div>`).join("")}</div></div>`;
+    <div class="card" style="margin-top:12px"><h3>Примеры</h3><div class="grid">${A.examples.map(x => `<div class="card"><div class="ex-head">${iconImg(x.icon, 56)}<div><b>${esc(x.raw)}</b> · ${baseHtml(x.base)}${x.ilvl ? ` · ур. ${x.ilvl}` : ""}${x.sockets ? ` · гнёзд ${x.sockets}` : ""}${x.quality ? ` · кач. ${x.quality}%` : ""}</div></div>${lotBtn(x)}</div>`).join("")}</div></div>`;
   return chips + rarChips + panel + intro + archNote + `${A.d.auto ? `<p class="sm" style="border-left:3px solid var(--acc);padding:6px 10px;margin:8px 0">Лотов дороже порога (${bandText(A.d.band || B, false)}) на рынке нет — показаны <b>самые дорогие</b> из выставленных. Если цены низкие, снизь «Дорогие: от» в «Порогах цен» для этого класса.</p>` : ""}<div class="tiles">${A.icon ? `<div class="card tile" style="display:flex;align-items:center;justify-content:center">${iconImg(A.icon, 72)}</div>` : ""}<div class="card tile"><div class="muted sm">Дорогих лотов (${(A.d.band || B).eMax != null ? fmtDiv((A.d.band || B).eMin) + "–" + fmtDiv((A.d.band || B).eMax) : "от " + fmtDiv((A.d.band || B).eMin)})</div><div class="big">${num(A.d.totalE)}</div></div>
       <div class="card tile"><div class="muted sm">Медиана среди дорогих</div><div class="big">${A.medE != null ? A.medE.toFixed(1) + " div" : "—"}</div></div>
       <div class="card tile"><div class="muted sm">Обновлено</div><div class="big">${ago(A.d.ts)} назад</div><button class="gbtn" data-act="mk-now" style="margin:6px 0 0">обновить сейчас</button></div>
@@ -2923,7 +2932,70 @@ function marketView() {
       <p class="muted sm">База, которая часто встречается среди дорогих и редко среди дешёвых, — хорошая база для крафта; «Ур. предмета» — медиана у дорогих.</p></div></div>
     <details style="margin-top:12px"><summary class="muted">Диагностика торгового сайта</summary><p class="muted sm">Категория: ${esc(S.tradeCats?.map?.[MK.cls] || "?")}. Если моды или предметы выглядят странно, пришлите этот текст.</p>
       <pre class="log">${esc(S.marketRawSample || "нет данных")}</pre></details>
-    <div class="card" style="margin-top:12px"><h3>Примеры дорогих лотов</h3><div class="grid">${A.examples.map(x => `<div class="card"><div class="ex-head">${iconImg(x.icon, 56)}<div>${x.name ? `<div>${esc(x.name)}</div>` : ""}<b>${esc(x.raw)}</b> · ${baseHtml(x.base)}${x.ilvl ? ` · ур. ${x.ilvl}` : ""}</div></div><ul class="v">${(x.text || []).map(t => `<li class="sm">${modHtml(t, true)}</li>`).join("")}</ul></div>`).join("")}</div></div>`;
+    <div class="card" style="margin-top:12px"><h3>Примеры дорогих лотов</h3><div class="grid">${A.examples.map(x => `<div class="card"><div class="ex-head">${iconImg(x.icon, 56)}<div>${x.name ? `<div>${esc(x.name)}</div>` : ""}<b>${esc(x.raw)}</b> · ${baseHtml(x.base)}${x.ilvl ? ` · ур. ${x.ilvl}` : ""}</div></div><ul class="v">${(x.text || []).map(t => `<li class="sm">${modHtml(t, true)}</li>`).join("")}</ul>${lotBtn(x)}</div>`).join("")}</div></div>`;
+}
+// ---------- Ссылка на трейд для лота из «Примеров дорогих лотов» ----------
+// Сначала ищем ИМЕННО этот предмет: та же база, тот же уровень, все его свойства не ниже значений лота.
+// Если лот уже продан — открываем похожие: свойства от 85% значений, совпасть должны ~70% из них, уровень предмета ±2.
+const MK_LOTS = new Map();
+const lotKey = x => { const k = x.id || md5([x.base, x.ilvl, x.raw, ...(x.text || [])].join("|")).slice(0, 12); MK_LOTS.set(k, x); return k; };
+// Ссылки строятся сразу (адрес поиска с запросом в «?q=»), без обращения к API — открываются мгновенно обычной ссылкой и не ждут очереди торгового сайта
+function lotQueries(x, map) {
+  // Лоты «Рынка» собраны среди продавцов онлайн (не только Instant Buyout), поэтому ищем со статусом «любой»: продавец мог выйти из игры.
+  // Конкретный лот узнаём по цене объявления + база + уровень + свойства не ниже значений лота (точные значения строки на сайте могут быть суммой нескольких модов).
+  const flt = []; for (const l of x.text || []) { const f = ["explicit", "fractured", "desecrated"].map(g => statFilter(map, l, g)).find(Boolean); if (f) flt.push({ f, l }); }
+  const minStats = flt.map(({ f, l }) => { const nums = (l.match(/\d+(\.\d+)?/g) || []).map(Number), v = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
+    return { id: f.id, value: v != null && v > 0 ? { min: v >= 5 ? Math.floor(v) : Math.floor(v * 10) / 10 } : {}, disabled: false }; });
+  const tf = { filters: { ...(x.ilvl ? { ilvl: { min: x.ilvl, max: x.ilvl } } : {}), rarity: { option: x.rarity === "magic" ? "magic" : x.rarity === "normal" ? "normal" : "rare" } } };
+  const pm = String(x.raw || "").match(/^([\d.]+)\s+([a-z-]+)/i), price = pm ? { min: +pm[1], max: +pm[1], option: pm[2].toLowerCase() } : null;
+  const exact = { query: { status: { option: "any" }, type: x.base || undefined, stats: minStats.length ? [{ type: "and", filters: minStats.slice(0, 12) }] : [],
+    filters: { type_filters: tf, ...(price ? { trade_filters: { filters: { price } } } : {}) } }, sort: { price: "asc" } };
+  const loose = { query: { status: { option: "online" }, type: x.base || undefined, stats: [], filters: { type_filters: structuredClone(tf) } }, sort: { price: "asc" } };
+  if (x.ilvl) loose.query.filters.type_filters.filters.ilvl = { min: Math.max(1, x.ilvl - 2) };
+  if (flt.length) loose.query.stats = [{ type: "count", value: { min: Math.max(1, Math.ceil(flt.length * 0.7)) }, filters: flt.map(({ f }) => f).slice(0, 12) }];
+  return { exact, loose, n: flt.length };
+}
+const tradeQUrl = q => `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(S.leagueId || S.cfg.trade?.league || "Standard")}?q=${encodeURIComponent(JSON.stringify(q))}`;
+const LOT_Q = new Map(); let lotQBusy = false; const lotQueue = [];
+async function lotResolveRun() {
+  if (lotQBusy) return; lotQBusy = true;
+  try { while (lotQueue.length) { const { k, q } = lotQueue.shift(); if (LOT_Q.get(k)?.id) continue;
+      try { const lg = await league(); let s = await tradeSearch(structuredClone(q.exact), lg, true);
+        let r = { id: s.id, total: s.total || 0, lg, ts: Date.now() };
+        if (!r.total) { const s2 = await tradeSearch(structuredClone(q.loose), lg, true); r.looseId = s2.id; r.looseTotal = s2.total || 0; }
+        LOT_Q.set(k, r); if (tab === "market") render(); } catch (e) { LOT_Q.set(k, { err: e.message, ts: Date.now() }); log("Рынок · проверка лота на трейде: " + e.message); } } }
+  finally { lotQBusy = false; }
+}
+function lotBtn(x) {
+  const map = S.tradeStats?.map;
+  if (!map) { if (!RXB.tsLoading) { RXB.tsLoading = true; tradeStats().then(() => render()).catch(e => log("Справочник модов: " + e.message)).finally(() => { RXB.tsLoading = false; }); }
+    return `<p class="muted sm" style="margin-top:6px">⏳ готовлю ссылку на трейд…</p>`; }
+  const q = lotQueries(x, map), nT = (x.text || []).length, k = lotKey(x), r = LOT_Q.get(k);
+  if ((!r || (r.err && Date.now() - r.ts > 600e3)) && !lotQueue.some(z => z.k === k)) { if (r?.err) LOT_Q.delete(k); lotQueue.push({ k, q }); setTimeout(lotResolveRun, 0); }
+  const site = id => `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(r.lg)}/${encodeURIComponent(id)}`;
+  const exactHref = r?.id ? site(r.id) : tradeQUrl(q.exact), looseHref = r?.looseId ? site(r.looseId) : tradeQUrl(q.loose);
+  const st = !r ? `<span class="muted">проверяю на трейде…</span>` : r.err ? `<span class="muted" title="${esc(r.err)}">не удалось проверить — повторю позже</span>` : r.total ? `<span class="up">ещё продаётся${r.total > 1 ? ` (совпадений ${r.total})` : ""}</span>` : `<span class="muted">уже продан${r.looseTotal != null ? ` · похожих ${r.looseTotal}` : ""}</span>`;
+  return `<div class="row sm" style="margin-top:6px;gap:10px;align-items:center"><a class="gbtn" href="${esc(exactHref)}" target="_blank" rel="noopener" title="именно эта вещь: та же база, тот же уровень, те же значения свойств">🔗 этот лот на трейде</a>
+    <a href="${esc(looseHref)}" target="_blank" rel="noopener" title="свойства от 85%, совпасть должны ~70% из них">похожие</a>${st}${q.n < nT ? `<span class="muted">распознано свойств ${q.n} из ${nT}</span>` : ""}</div>`;
+}
+async function openLotTrade(key, btn) {
+  const x = MK_LOTS.get(key); if (!x) return;
+  const lg = await league(), site = S.cfg.trade.siteUrl.replace("{league}", encodeURIComponent(lg)), map = await tradeStats();
+  const flt = []; for (const l of x.text || []) { const f = ["explicit", "fractured", "desecrated"].map(g => statFilter(map, l, g)).find(Boolean); if (f) flt.push({ f, l }); }
+  const exactStats = flt.map(({ f, l }) => { const nums = (l.match(/\d+(\.\d+)?/g) || []).map(Number), v = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
+    return { id: f.id, value: v != null && v > 0 ? { min: v >= 5 ? Math.floor(v) : Math.floor(v * 10) / 10 } : {}, disabled: false }; });
+  const tf = { filters: { ...(x.ilvl ? { ilvl: { min: x.ilvl, max: x.ilvl } } : {}), rarity: { option: x.rarity === "magic" ? "magic" : x.rarity === "normal" ? "normal" : "rare" } } };
+  const exact = { query: { status: { option: BUY() }, type: x.base || undefined, stats: exactStats.length ? [{ type: "and", filters: exactStats.slice(0, 12) }] : [], filters: { type_filters: tf } }, sort: { price: "asc" } };
+  const loose = structuredClone(exact); loose.query.status = { option: BUY() };
+  if (x.ilvl) loose.query.filters.type_filters.filters.ilvl = { min: Math.max(1, x.ilvl - 2) };
+  if (flt.length) loose.query.stats = [{ type: "count", value: { min: Math.max(1, Math.ceil(flt.length * 0.7)) }, filters: flt.map(({ f }) => f).slice(0, 12) }];
+  let url;
+  try { btn.textContent = "Ищу…"; let s = await tradeSearch(exact, lg);
+    if (s.total) { url = site.replace("{qid}", s.id); btn.textContent = `открыт этот лот${s.total > 1 ? ` (+${s.total - 1} таких же)` : ""}`; }
+    else { s = await tradeSearch(loose, lg); url = site.replace("{qid}", s.id); btn.textContent = `лот уже снят · похожих ${s.total ?? "?"}`; } }
+  catch (e) { url = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(lg)}?q=${encodeURIComponent(JSON.stringify(exact))}`; btn.textContent = "открыто"; log("Рынок · трейд лота: " + e.message); }
+  if (flt.length < (x.text || []).length) log(`Рынок · трейд лота: распознано свойств ${flt.length} из ${(x.text || []).length}`);
+  await openUrl(url, btn);
 }
 async function marketAI(cls) {
   const A = marketAnalysis(cls); if (!A || !S.sample) return;
@@ -3980,11 +4052,11 @@ async function tradeStats() {
 const statNorm = t => String(t || "").toLowerCase().replace(/\[[^\]|]*\|([^\]]*)\]/g, "$1").replace(/[\[\]]/g, "").replace(/[+-]?\d+(\.\d+)?/g, m => (m[0] === "+" ? "+#" : "#")).replace(/\s+/g, " ").trim();
 // Статус продавца для ссылок и прайс-чека: Instant Buyout (если сайт не примет — ищем среди онлайн-продавцов)
 const BUY = () => S.cfg.trade.buyStatus || "securable";
-async function tradeSearch(q, lg) {
+async function tradeSearch(q, lg, keepStatus) {
   const url = S.cfg.trade.searchUrl.replace("{league}", encodeURIComponent(lg));
-  q.query.status = { option: BUY() };
+  if (!keepStatus || !q.query.status) q.query.status = { option: BUY() };
   try { return await http(url, { body: q, minGap: 4, priority: true }); }
-  catch (e) { if (BUY() === "online" || !/HTTP 400|status|invalid|unknown/i.test(e.message)) throw e;
+  catch (e) { if (q.query.status.option === "online" || !/HTTP 400|status|invalid|unknown/i.test(e.message)) throw e;
     log("трейд: «Instant Buyout» не принят сайтом — ищу среди продавцов онлайн"); q.query.status = { option: "online" }; return await http(url, { body: q, minGap: 4, priority: true }); }
 }
 // Ценные свойства вещи: у уников — моды с разбросом значений; у редких/синих — моды, которые «Рынок» считает ценными, обязательны, остальные — «хотя бы половина»
@@ -4026,7 +4098,7 @@ async function openTradeFor(idx, mode, btn) {
     try { let s = await tradeSearch(q, lg); if (!s.total && r.vs?.must.length) { applyValueStats(q, r.vs, true); s = await tradeSearch(q, lg); } // слишком строго — ослабляем
       url = site.replace("{qid}", s.id); if (btn) btn.textContent = `открыто · найдено ${s.total ?? "?"}`; }
     catch (e) { url = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(lg)}?q=${encodeURIComponent(JSON.stringify(q))}`; log("Мой персонаж · трейд: " + e.message); if (btn) btn.textContent = "открыто (без счёта)"; }
-    try { await S.desktop.shell.openExternal(url); } catch (e) { window.open(url, "_blank"); }
+    await openUrl(url, btn);
     if (r.matched != null && r.matched < r.total) log(`Мой персонаж · ${it.slot}: на трейде распознано ${r.matched} из ${r.total} модов`);
   } catch (e) { if (btn) btn.textContent = "ошибка: " + e.message.slice(0, 60); log("Мой персонаж · трейд: " + e.message); }
 }
@@ -6362,6 +6434,7 @@ $("#main").addEventListener("click", async e => {
     await writeJson("config.json", S.cfg); return render(); }
   const mkr = e.target.closest("[data-mkr]");
   if (mkr) { MK.rar = mkr.dataset.mkr; MK.err = ""; return render(); }
+  const mkl = e.target.closest("[data-mklot]"); if (mkl) return openLotTrade(mkl.dataset.mklot, mkl);
   const uqt = e.target.closest("[data-uqt]");
   if (uqt) return openUniqueTrade(uqt.dataset.uqt, uqt.dataset.uqb, uqt);
   const rxc = e.target.closest("[data-rxcopy]");
@@ -6376,7 +6449,7 @@ $("#main").addEventListener("click", async e => {
   const stp = e.target.closest("[data-stp]");
   if (stp) { STP.period = stp.dataset.stp; return render(); }
   { const ec = e.target.closest("[data-ecop]"); if (ec) { ECO.period = ec.dataset.ecop; return render(); }
-    const pu = e.target.closest("[data-pcurl]"); if (pu) { const u = S.pc.list[+pu.dataset.pcurl]?.url; if (u) { try { await S.desktop.shell.openExternal(u); } catch (err) { window.open(u, "_blank"); } } return; }
+    const pu = e.target.closest("[data-pcurl]"); if (pu) { const u = S.pc.list[+pu.dataset.pcurl]?.url; if (u) { await openUrl(u, pu); } return; }
     const rup = e.target.closest("[data-rxunpick]"); if (rup) { e.preventDefault(); RXB.pick.delete(rup.dataset.rxunpick); return render(); }
     if (e.target.closest("[data-act]")?.dataset.act === "rxs-load") { RXB.busy = true; RXB.err = ""; render();
       try { await tradeStatsRaw(); } catch (err) { RXB.err = "Не удалось загрузить справочник: " + err.message; } RXB.busy = false; return render(); }
@@ -6390,7 +6463,7 @@ $("#main").addEventListener("click", async e => {
   { const ma = e.target.closest("[data-act]")?.dataset.act;
     if (ma === "mc-open") { S.cfg.myChar = { ...(S.cfg.myChar || {}), account: $("#mc-acc")?.value.trim() || "", character: $("#mc-char")?.value.trim() || "" }; await writeJson("config.json", S.cfg);
       const u = ninjaCharUrl(); if (!u) { S.myChar = { ...(S.myChar || {}), err: "Укажи аккаунт и имя персонажа" }; return render(); }
-      try { await S.desktop.shell.openExternal(u); } catch (err) { window.open(u, "_blank"); } return; }
+      await openUrl(u); return; }
     { const tb = e.target.closest("[data-trd]"); if (tb) return openTradeFor(+tb.dataset.trd, tb.dataset.mode, tb); }
     if (ma === "mc-load") { e.target.closest("[data-act]").textContent = "Загружаю…"; return myCharLoad(); }
     if (ma === "mc-ai") { e.target.closest("[data-act]").textContent = "Думаю…"; return myCharAI(); } }
@@ -6861,7 +6934,7 @@ async function boot() {
   });
 }
 document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; }, true);
-window.__radar = { tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
+window.__radar = { openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
 </script>
