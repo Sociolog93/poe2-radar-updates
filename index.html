@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.42.0";
+const APP_VERSION = "2.43.1";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -257,10 +257,11 @@ async function readJson(name, fallback) {
   try { return JSON.parse(await S.desktop.fs.readFile(P(name), "utf8")); }
   catch (e) { return fallback; }
 }
-async function writeJson(name, data) {
-  const tmp = P(name + ".tmp");
-  await S.desktop.fs.writeFile(tmp, JSON.stringify(data), "utf8");
-  await S.desktop.fs.rename(tmp, P(name));
+const wjChain = {}; // запись одного файла из двух полос сбора не должна пересекаться
+function writeJson(name, data) {
+  const txt = JSON.stringify(data), tmp = P(name + ".tmp");
+  const p = (wjChain[name] || Promise.resolve()).then(async () => { await S.desktop.fs.writeFile(tmp, txt, "utf8"); await S.desktop.fs.rename(tmp, P(name)); });
+  wjChain[name] = p.catch(() => {}); return p;
 }
 async function saveAll() {
   await writeJson("videos.json", S.videos);
@@ -273,16 +274,19 @@ async function saveAll() {
 let httpChain = Promise.resolve(), reqN = 0;
 // Быстрая полоса: то, что пользователь нажал сам (обзор, гайд), не ждёт в общей очереди фонового сбора
 let httpFast = Promise.resolve(), httpPrio = 0;
+// Полоса патч-источников: форум GGG, poe2db, переводы, vaal.tools, выгрузка дерева не ждут рынок и YouTube
+let httpWatch = Promise.resolve();
+const WATCH_URL = /pathofexile\.com\/forum\/|poe2db\.tw|unstoppablepoe\.com|vaal\.tools|grindinggear\/poe2-skilltree/i;
 const hostState = {};
 const cq = s => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 function http(url, opt = {}) {
   const run = async () => {
     const host = new URL(url).host, hs = hostState[host] ||= { last: 0, blocked: 0 };
     const minGap = (opt.minGap ?? 1) * 1000;
-    const wait = Math.max(hs.blocked - Date.now(), hs.last + minGap - Date.now(), 0);
+    // слот занимаем сразу: запросы к одному сайту из разных полос не должны уйти одновременно
+    const at = Math.max(hs.blocked, hs.last + minGap, Date.now()), wait = at - Date.now();
     if (wait > (opt.maxWait ?? 120000)) throw new Error(`лимит ${host}: пауза ещё ${Math.round(wait / 1000)} c`);
-    if (wait) await sleep(wait);
-    hs.last = Date.now();
+    hs.last = at; if (wait) await sleep(wait);
     const id = `${Date.now()}_${reqN++}`, f = n => `${S.dir}/tmp/${id}.${n}`;
     const lines = [`url = ${cq(url)}`, `user-agent = ${cq(opt.ua || `PoE2MetaRadar/${APP_VERSION} (contact: ${S.cfg.contactEmail || "unknown"})`)}`,
       "location", "silent", "show-error", `max-time = ${opt.maxTime || 40}`, `output = ${cq(f("body"))}`, `dump-header = ${cq(f("hdr"))}`,
@@ -311,6 +315,8 @@ function http(url, opt = {}) {
     try { return JSON.parse(body); } catch (e) { throw new Error(`не JSON от ${host}: ${body.slice(0, 120)}`); }
   };
   if (opt.priority ?? httpPrio > 0) { const q = httpFast.then(run, run); httpFast = q.catch(() => {}); return q; }
+  if (WATCH_URL.test(url)) { const q = httpWatch.then(run, run); httpWatch = q.catch(() => {}); return q; } // патч-источники — своя полоса
+
   const p = httpChain.then(run, run);
   httpChain = p.catch(() => {});
   return p;
@@ -1563,6 +1569,7 @@ function makeShare({ config, secrets, guideIds, market, extras }) {
     if ((S.craftQa || []).length) out.craftQa = S.craftQa.filter(r => !r.shared).slice(0, 40); // ответы Крафт-помощника: у друзей без Claude их не сделать // советы спидранеров: у друзей без Claude их не сделать
     if (Object.keys(S.tree?.an || {}).length || Object.keys(S.tree?.asc || {}).length) out.treeAn = { an: S.tree.an, asc: S.tree.asc };
     if ((S.vt?.reviews || []).length) out.vtReviews = S.vt.reviews.filter(r => !r.shared).slice(0, 10);
+    { const tr = Object.fromEntries(Object.values(NI().list).filter(x => x.data?.ruAi && !x.data.ru).map(x => [x.key, x.data.ruAi])); if (Object.keys(tr).length) out.niRuAi = tr; } // перевод новинок: у друзей без Claude его не сделать
     if (Object.keys(S.patch?.an || {}).length) out.patchAn = Object.fromEntries(Object.entries(S.patch.an).map(([k, a]) => [k, { ...a, thread: (({ text, edits, ...t }) => t)(S.patch.threads[k] || {}) }]));
     if (rv.length) out.newsReviews = Object.fromEntries(rv.map(x => [x.id, { ...x, review: { ...x.review, file: undefined } }]));
   }
@@ -1605,6 +1612,8 @@ async function importShare(d, { config, guides, market }) {
     if (d.treeAn) { for (const k of ["an", "asc"]) for (const [id, a] of Object.entries(d.treeAn[k] || {})) if (!S.tree[k][id] || (S.tree[k][id].ts || 0) < (a.ts || 0)) { S.tree[k][id] = { ...a, shared: true }; nG++; } await writeJson("tree_state.json", S.tree); }
     if (d.patchAn) { for (const [k, a] of Object.entries(d.patchAn)) { const { thread, ...an } = a; if (S.patch.an[k] && (S.patch.an[k].ts || 0) >= (an.ts || 0)) continue; S.patch.an[k] = { ...an, shared: true };
         if (!S.patch.threads[k] && thread?.id) S.patch.threads[k] = { ...thread, text: "", shared: true }; nG++; } await writeJson("patch_notes.json", S.patch); }
+    if (d.niRuAi && typeof d.niRuAi === "object") { const N = NI(); for (const [k, v] of Object.entries(d.niRuAi)) { const x = N.list[k]; if (x?.data && !x.data.ru && !x.data.ruAi && Array.isArray(v?.mods)) { x.data.ruAi = { ...v, shared: true }; nG++; } }
+      writeJson("new_items.json", N).catch(() => {}); }
     if (Array.isArray(d.vtReviews)) { const V = VT(), have = new Set((V.reviews || []).map(r => r.ts + (r.guids || []).join())); for (const r of d.vtReviews) if (r?.data && !have.has(r.ts + (r.guids || []).join())) { V.reviews.push({ ...r, shared: true }); nG++; }
       V.reviews.sort((a, b) => b.ts - a.ts); V.reviews = V.reviews.slice(0, 30); await writeJson("vaal_tools.json", V); }
     if (d.kbCorrections) { const C = S.craftKb.corrections ||= {}; for (const [k, x] of Object.entries(d.kbCorrections)) if (!C[k] || (C[k].ts || 0) < (x.ts || 0)) { C[k] = { ...x, off: C[k]?.off || false }; nG++; } await writeJson("craft_kb.json", S.craftKb); }
@@ -1674,7 +1683,7 @@ function ghApi(path, opt = {}) {
 function asMakePack() {
   const a = AS(), d = makeShare({ guideIds: a.guides !== false ? Object.keys(S.guides) : [], market: a.market !== false, extras: true });
   if (a.guides === false) for (const k of ["guides", "videos", "campTips", "newsReviews"]) delete d[k];
-  if (a.analysis === false) for (const k of ["treeAn", "patchAn", "vtReviews"]) delete d[k];
+  if (a.analysis === false) for (const k of ["treeAn", "patchAn", "vtReviews", "niRuAi"]) delete d[k];
   if (a.kb === false) for (const k of ["craftNotes", "kbCorrections", "craftQa"]) delete d[k];
   delete d.config; delete d.update;
   d.from = (a.name || "").trim(); d.auto = true;
@@ -2666,6 +2675,12 @@ $("#main").addEventListener("click", async e => {
     return render(); }
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
+  if (a === "watch") { e.preventDefault(); const w = watchCfg(), v = e.target.dataset.v;
+    if (v === "now") { for (const n of WATCH_JOBS) due[n] = 0; wtick(); }
+    else { if (v === "off") w.off = true; else if (v === "on") { w.off = false; w.until = Math.max(w.until || WATCH_DEF_UNTIL, now() + 3 * 86400); } else if (v === "ext") { w.off = false; w.until = Math.max(watchUntil(), now()) + 2 * 86400; }
+      await writeJson("config.json", S.cfg); if (v !== "off") watchResched(); }
+    render(); return; }
+  if (a === "vt-hide") { e.preventDefault(); (S.cfg.vt ||= {}).hidden = e.target.dataset.v === "1"; await writeJson("config.json", S.cfg); render(); return; }
   if (a === "vt-rev") { e.preventDefault(); VTV.rev = Math.max(0, Math.min((VT().reviews || []).length - 1, VTV.rev + +e.target.dataset.d)); render(); return; }
   if (a === "vt-rev-now") { e.preventDefault(); const V = VT(), fresh = Object.values(V.items).sort((x, y) => y.date - x.date).slice(0, 4); e.target.textContent = "ИИ пишет обзор…";
     vtReview(fresh, Object.values(V.pages).sort((x, y) => (y.changed || y.ts) - (x.changed || x.ts)).slice(0, 6)).catch(err => log("Обзор vaal.tools: " + err.message)).finally(() => render()); return; }
@@ -4848,10 +4863,17 @@ window.__radarTools = { pcParse, pcCheck, wayRegex, ecoRows, chg24, statRegex, m
 // Патч-ноуты сразу попадают в базу крафта как самый свежий официальный источник — по правилу «новое заменяет старое».
 S.patch ||= { threads: {}, an: {}, ts: 0 };
 const PN_FORUMS_DEF = [["2212", "Patch Notes"], ["2211", "Announcements"]];
+// ---------- Режим патча: частые проверки в дни патч-ноута 1.0 и старта лиги ----------
+const WATCH_DEF_UNTIL = Date.parse("2026-12-14T22:00:00Z") / 1000; // до 15 декабря 00:00 по Киеву (старт лиги — 11 декабря)
+const WATCH_MIN = { patch: 5, tree: 10, vt: 10, ni: 15, reddit: 20, news: 60, share: 10 };
+const watchCfg = () => S.cfg.watch ||= {};
+const watchUntil = () => { const w = watchCfg(); return w.off ? 0 : (w.until || WATCH_DEF_UNTIL); };
+const watchOn = () => now() < watchUntil();
+const watchLeft = () => { const d = watchUntil() - now(); return d <= 0 ? "" : d >= 86400 ? `${Math.floor(d / 86400)} д ${Math.floor(d % 86400 / 3600)} ч` : `${Math.floor(d / 3600)} ч ${Math.floor(d % 3600 / 60)} мин`; };
 const PN_HOT = [Date.parse("2026-12-06T00:00:00Z") / 1000, Date.parse("2026-12-14T00:00:00Z") / 1000]; // ожидание 1.0: патч-ноут обещан ~7 декабря (PST)
 const PN_RX = /patch|hotfix|restart|content update|full release|1\.0|update|changes|balance|league launch/i; // из «Announcements» берём только темы про изменения
 const PN_BIG = /\b1\.0(\.0)?\b|full release|content update/i; // большой патч: 1.0, контентное обновление (а также любой текст больше 20 тыс. знаков)
-const pnEvery = () => { const t = now(); return t >= PN_HOT[0] && t < PN_HOT[1] ? 10 : (S.cfg.patch?.everyMin || 30); };
+const pnEvery = () => { const t = now(); return watchOn() ? WATCH_MIN.patch : t >= PN_HOT[0] && t < PN_HOT[1] ? 10 : (S.cfg.patch?.everyMin || 30); };
 function pnParseDate(s) { const t = Date.parse(String(s || "").replace(/^,\s*/, "").trim()); return isNaN(t) ? null : Math.floor(t / 1000); }
 function pnParseForum(html, fid) {
   const doc = new DOMParser().parseFromString(html, "text/html"), out = [];
@@ -5126,6 +5148,42 @@ function niFromPatches() {
   return added;
 }
 // карточка предмета/камня с poe2db: название, тип, свойства, моды, картинка
+// разметка ссылок клиента: «[SacrificialFlame|Sacrificial Flame]» → «Sacrificial Flame», «[Ignite]» → «Ignite»
+const niClean = t => String(t || "").replace(/\[([^\[\]|]+)\|([^\[\]]+)\]/g, "$2").replace(/\[([^\[\]|]*[A-Za-zА-Яа-яЁё][^\[\]|]*)\]/g, "$1");
+// poe2db кладёт на русскую страницу английский текст, пока нет русского клиента 1.0 — это не перевод
+const niIsRu = r => !!r && /[А-Яа-яЁё]/.test([r.name, ...(r.mods || [])].join(" "));
+function niFix(d) { // чистка старых записей и вспомогательный перевод
+  if (!d) return d;
+  d.mods = (d.mods || []).map(niClean); d.props = (d.props || []).map(niClean);
+  if (d.ru) { d.ru.mods = (d.ru.mods || []).map(niClean); if (!niIsRu(d.ru)) d.ru = null; }
+  if (d.ruAi && d.ru) d.ruAi = null; // появился официальный перевод — машинный больше не нужен
+  return d;
+}
+// русские строки для показа: официальный перевод poe2db → официальный текст мода из словаря GGG → перевод ИИ
+function niRu(d) {
+  if (d.ru) return { name: d.ru.name, type: d.ru.type, mods: d.mods.map((m, i) => d.ru.mods[i] ? { t: d.ru.mods[i], src: "poe2db" } : null), nameSrc: "poe2db" };
+  const A = d.ruAi || {}, mods = d.mods.map((m, i) => { const g = ruModLine(m); if (g && g !== m && /[А-Яа-яЁё]/.test(g)) return { t: g, src: "ggg" }; return A.mods?.[i] ? { t: A.mods[i], src: "ai" } : null; });
+  const ty = d.type && ruName(d.type);
+  return { name: A.name || null, type: ty && ty !== d.type ? ty : A.type || null, mods, nameSrc: A.name ? "ai" : "" };
+}
+// перевод ИИ для новинок без официального русского текста (по нескольку предметов за раз)
+async function niTranslateAi(items) {
+  if (!S.sample || !items.length) return 0;
+  const pack = items.map(x => ({ key: x.key, name: x.name, type: x.data.type, kind: NI_KINDS[x.kind], mods: x.data.mods, known: x.data.mods.map(m => { const g = ruModLine(m); return g && g !== m && /[А-Яа-яЁё]/.test(g) ? g : null; }) }));
+  const d = await S.sample.json(`Переведи на русский тексты новых предметов Path of Exile 2 (версия 1.0). Официального русского перевода этих предметов ещё нет, перевод будет помечен как машинный.
+Правила:
+- используй терминологию русского клиента Path of Exile 2: Ignite — поджог, Frenzy Charge — заряд ярости, Attack Speed — скорость атаки, Area of Effect — область действия, Accuracy Rating — меткость, Armour — броня, Critical Hit Chance — шанс критического удара, Spirit — дух, Skill — умение, Support — поддержка, Strike — удар, Slam — сокрушение, Ready Stance — боевая стойка, Grants Skill — даёт умение, Extra Fire Damage — дополнительный урон от огня;
+- числа и знаки (+, %) сохраняй как в оригинале;
+- имена собственные уникальных предметов, умений и механик, у которых нет устоявшегося перевода, переводи по смыслу, коротко; если не уверен — оставь английское название;
+- поле known — официальные русские тексты тех же строк из словаря GGG (null — нет): бери их как образец стиля и не меняй;
+- ничего не придумывай сверх текста.
+Ответ — JSON: {"items":[{"key":"…","name":"русское имя","type":"русская база или null","mods":["строка на русском", …]}]} — mods в том же порядке и количестве.
+Данные: ${JSON.stringify(pack)}`, { modelTier: "quick" });
+  let n = 0;
+  for (const r of d?.items || []) { const x = items.find(i => i.key === r.key); if (!x || !Array.isArray(r.mods)) continue;
+    x.data.ruAi = { name: r.name || null, type: r.type || null, mods: x.data.mods.map((m, i) => typeof r.mods[i] === "string" ? r.mods[i] : null), ts: now() }; n++; }
+  return n;
+}
 function niParsePopup(html, kind) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const pops = [...doc.querySelectorAll(".newItemPopup")];
@@ -5135,7 +5193,7 @@ function niParsePopup(html, kind) {
   const names = [...pop.querySelectorAll(".itemHeader .itemName")].map(txt).filter(Boolean);
   const img = pop.querySelector(".itemHeader img, img")?.getAttribute("src") || doc.querySelector(".itemboximage img")?.getAttribute("src") || "";
   const props = [...pop.querySelectorAll(".property, .requirements")].map(txt).filter(Boolean).slice(0, 8);
-  const mods = [...pop.querySelectorAll(".implicitMod, .explicitMod, .enchantMod, .secDescrText, .runeMod")].map(txt).filter(t => t && !/\[-?\d+(\.\d+)?\]$/.test(t)).slice(0, 24); // служебные строки вида «base is projectile [1]» — убираем
+  const mods = [...pop.querySelectorAll(".implicitMod, .explicitMod, .enchantMod, .secDescrText, .runeMod")].map(txt).filter(t => t && !/\[-?\d+(\.\d+)?\]$/.test(t)).map(niClean).slice(0, 24); // служебные строки вида «base is projectile [1]» — убираем
   if (!names.length || (!mods.length && !props.length)) return null;
   return { name: names[0], type: names[1] || "", props, mods, img: img.startsWith("//") ? "https:" + img : img };
 }
@@ -5144,7 +5202,8 @@ async function niProbe(it) {
   let en; try { en = niParsePopup(await get("us"), it.kind); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; en = null; }
   it.checked = now(); if (!en) return false;
   let ru = null; try { ru = niParsePopup(await get("ru"), it.kind); } catch (e) {}
-  it.data = { ...en, ru: ru ? { name: ru.name, type: ru.type, props: ru.props, mods: ru.mods } : null, url: `https://poe2db.tw/us/${slug}`, ts: now() };
+  it.data = niFix({ ...en, ru: ru ? { name: ru.name, type: ru.type, props: ru.props, mods: ru.mods } : null, url: `https://poe2db.tw/us/${slug}`, ts: now(), ruChecked: now() });
+  ru = it.data.ru;
   if (ru?.name && S.ruNames?.map && !S.ruNames.map[it.name.toLowerCase()]) S.ruNames.map[it.name.toLowerCase()] = ru.name; // русское название — для поиска и Regex
   return true;
 }
@@ -5169,21 +5228,36 @@ async function collectNewItems() {
     }
     N.pagesTs = now();
   }
+  // старые записи: чистим разметку, убираем «русский» текст, который на деле английский
+  for (const x of Object.values(N.list)) if (x.data) niFix(x.data);
+  // официальный русский перевод: перепроверяем русскую страницу poe2db, пока его нет
+  const ruTodo = Object.values(N.list).filter(x => x.data && !x.data.ru && now() - (x.data.ruChecked || 0) > (watchOn() ? 3 : 12) * 3600).slice(0, 8); let ruGot = 0;
+  for (const x of ruTodo) { x.data.ruChecked = now();
+    try { const r = niParsePopup(await http(`https://poe2db.tw/ru/${encodeURIComponent(niSlug(x.name))}`, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 }), x.kind);
+      if (niIsRu(r)) { x.data.ru = { name: r.name, type: r.type, props: r.props, mods: r.mods }; x.data.ruAi = null; ruGot++; if (S.ruNames?.map) S.ruNames.map[x.name.toLowerCase()] = r.name; } }
+    catch (e) { if (/лимит|HTTP 429|HTTP 5\d\d/.test(e.message)) break; } }
+  // пока официального нет — переводит ИИ (с пометкой), по 6 предметов за запрос
+  let aiN = 0;
+  const aiTodo = Object.values(N.list).filter(x => x.data && !x.data.ru && x.data.mods.length && (!x.data.ruAi || x.data.ruAi.mods.length !== x.data.mods.length) && now() - (x.data.ruAiTry || 0) > 1800);
+  for (let i = 0; i < aiTodo.length && i < 36; i += 6) { const part = aiTodo.slice(i, i + 6); part.forEach(x => x.data.ruAiTry = now());
+    try { aiN += await niTranslateAi(part); } catch (e) { log("Новое в 1.0, перевод ИИ: " + e.message); break; } }
+  if (ruGot || aiN) S.kbChunksCache = null;
   N.ts = now(); await writeJson("new_items.json", N);
+  if (ruGot) addAlert("newitems", "ru" + md5(ruTodo.map(x => x.key).join()).slice(0, 8), `🇷🇺 На poe2db появился официальный русский текст новинок 1.0: ${ruGot}`, 9999, { url: "https://poe2db.tw/ru/Version_1.0.0" });
   if (found.length) { if (S.ruNames?.map) writeJson("names_ru.json", S.ruNames).catch(() => {}); S.kbChunksCache = null;
     const msg = `📦 На poe2db появились данные новинок 1.0: ${found.length} — ${found.slice(0, 6).map(x => x.data.ru?.name ? `${x.data.ru.name} (${x.name})` : x.name).join(", ")}${found.length > 6 ? "…" : ""}`;
     addAlert("newitems", "found" + md5(found.map(x => x.key).join()).slice(0, 8), msg, 9999, { url: "https://poe2db.tw/us/Version_1.0.0" }); notify(msg).catch(() => {}); }
   if (newBases.length) { const msg = `🗡 На poe2db появились новые базы: ${newBases.length} — ${newBases.slice(0, 8).join(", ")}${newBases.length > 8 ? "…" : ""}`;
     addAlert("newitems", "bases" + md5(newBases.join()).slice(0, 8), msg, 9999, { url: "https://poe2db.tw/us/Items" }); notify(msg).catch(() => {}); }
   const all = Object.values(N.list), withData = all.filter(x => x.data).length;
-  return `объявлено новинок: ${all.length}${nAnn ? ` (+${nAnn})` : ""}, с данными: ${withData}${found.length ? ` (+${found.length})` : ""}, новых баз: ${Object.keys(N.bases).length}${newBases.length ? ` (+${newBases.length})` : ""}`;
+  return `объявлено новинок: ${all.length}${nAnn ? ` (+${nAnn})` : ""}, с данными: ${withData}${found.length ? ` (+${found.length})` : ""}${ruGot ? `, официальный RU: +${ruGot}` : ""}${aiN ? `, перевод ИИ: ${aiN}` : ""}, новых баз: ${Object.keys(N.bases).length}${newBases.length ? ` (+${newBases.length})` : ""}`;
 }
 // в базу знаний Крафт-помощника: всё, что известно о новинках
 function niKbChunks() {
   const out = [];
   for (const x of Object.values(NI().list)) { if (!x.data) continue; const d = x.data;
     out.push({ src: `poe2db: новинка 1.0 — ${NI_KINDS[x.kind]} «${x.name}»${d.ru?.name ? ` (${d.ru.name})` : ""} (данные клиента игры)`, url: d.url, kind: "poe2db",
-      text: [`${x.name}${d.type ? " — " + d.type : ""}`, ...d.props, ...d.mods, d.ru ? `RU: ${d.ru.name}${d.ru.type ? " — " + d.ru.type : ""}: ${d.ru.mods.join("; ")}` : ""].filter(Boolean).join("\n").slice(0, 3500), date: d.ts }); }
+      text: [`${x.name}${d.type ? " — " + d.type : ""}`, ...d.props, ...d.mods, (() => { const R = niRu(d), ms = R.mods.filter(Boolean); return R.name || ms.length ? `RU${d.ru ? "" : " (неофициально: словарь GGG и перевод ИИ)"}: ${R.name || ""}${R.type ? " — " + R.type : ""}: ${ms.map(m => m.t).join("; ")}` : ""; })()].filter(Boolean).join("\n").slice(0, 3500), date: d.ts }); }
   const b = Object.values(NI().bases); if (b.length) out.push({ src: "poe2db: новые базы 1.0", url: "https://poe2db.tw/us/Items", kind: "poe2db", text: b.map(x => `${x.name} (${x.page.replace(/_/g, " ")})`).join("\n").slice(0, 3500), date: now() });
   return out;
 }
@@ -5193,15 +5267,16 @@ function newItemsHtml() {
   if (!all.length && !Object.keys(N.bases).length) return `<div class="card" style="margin-bottom:12px"><h3>📦 Новое в 1.0</h3><p class="muted sm">Список новинок появится после того, как радар заберёт патч-ноут 1.0 (официальный или перевод).</p></div>`;
   const q = NIV.q.trim().toLowerCase(), cnt = k => all.filter(x => x.kind === k).length;
   const show = all.filter(x => (!NIV.kind || x.kind === NIV.kind) && (!NIV.only || x.data) && (!q || (x.name + " " + (x.data?.ru?.name || "")).toLowerCase().includes(q))).sort((a, b) => (b.data ? 1 : 0) - (a.data ? 1 : 0) || a.name.localeCompare(b.name));
-  const row = x => { const d = x.data, nm = d?.ru?.name && ru ? `<b>${esc(d.ru.name)}</b><br><span class="muted">${esc(x.name)}</span>` : `<b>${esc(x.name)}</b>${d?.ru?.name ? `<br><span class="muted">${esc(d.ru.name)}</span>` : ""}`;
-    const lines = d ? (d.mods.length ? d.mods : d.props).slice(0, 10).map((m, i) => { const r = d.ru?.mods?.[d.mods.length ? i : -1]; return `<li class="sm">${ru && r ? `${esc(r)}<br><span class="muted">${esc(m)}</span>` : esc(m)}</li>`; }).join("") : "";
+  const AI = ' <span class="tag" title="Официального русского текста ещё нет — перевёл ИИ. Заменится, как только появится перевод на poe2db.">ИИ</span>';
+  const row = x => { const d = x.data, R = d ? niRu(d) : null, rn = R?.name, nm = rn && ru ? `<b>${esc(rn)}</b>${R.nameSrc === "ai" ? AI : ""}<br><span class="muted">${esc(x.name)}</span>` : `<b>${esc(x.name)}</b>${rn ? `<br><span class="muted">${esc(rn)}</span>` : ""}`;
+    const lines = d ? (d.mods.length ? d.mods : d.props).slice(0, 12).map((m, i) => { const r = d.mods.length ? R.mods[i] : null; return `<li class="sm">${ru && r ? `${esc(r.t)}${r.src === "ai" ? AI : ""}<br><span class="muted">${esc(m)}</span>` : esc(m)}</li>`; }).join("") : "";
     return `<div style="border-top:1px solid var(--line);padding:8px 0;display:flex;gap:10px">${d?.img ? iconImg(d.img, 40) : `<span class="ico" style="width:40px;height:40px"></span>`}
-      <div style="flex:1"><div>${nm} <span class="tag">${esc(NI_KINDS[x.kind])}</span>${d?.type ? ` <span class="muted sm">${esc(d.ru?.type && ru ? d.ru.type : d.type)}</span>` : ""}</div>
+      <div style="flex:1"><div>${nm} <span class="tag">${esc(NI_KINDS[x.kind])}</span>${d?.type ? ` <span class="muted sm">${esc(R.type && ru ? R.type : d.type)}</span>` : ""}</div>
       ${d ? `${d.props.length && d.mods.length ? `<div class="muted sm">${esc(d.props.slice(0, 3).join(" · "))}</div>` : ""}<ul class="v">${lines}</ul><a class="sm" href="${esc(d.url)}" target="_blank" rel="noopener">poe2db</a>`
         : `<div class="muted sm">данных пока нет — объявлено в ${esc(x.src || "патч-ноуте")}; ${x.checked ? `проверено ${ago(x.checked)} назад` : "ещё не проверяли"}</div>`}</div></div>`; };
   const bases = Object.values(N.bases).sort((a, b) => a.page.localeCompare(b.page) || a.name.localeCompare(b.name));
   return `<div class="card" style="margin-bottom:12px"><h3>📦 Новое в 1.0 <span class="muted sm">объявлено ${all.length} · с данными ${all.filter(x => x.data).length}${bases.length ? ` · новых баз ${bases.length}` : ""}</span></h3>
-    <p class="muted sm">Список новинок — из патч-ноута 1.0. Свойства, иконки и русские названия берутся с poe2db, как только они выгрузят клиент 1.0; до этого у большинства новинок данных нет. Радар проверяет poe2db ${niHot() ? "каждый час" : "раз в несколько часов"} и присылает сигнал. Всё найденное сразу попадает в базу Крафт-помощника, русские названия — в поиск и Regex.</p>
+    <p class="muted sm">Список новинок — из патч-ноута 1.0. Свойства и иконки берутся с poe2db, как только они выгрузят клиент 1.0. Русского клиента 1.0 пока нет: стандартные моды переведены по официальному словарю GGG, остальное (названия, уникальные свойства) — переводом ИИ с пометкой «ИИ»; как только на poe2db появится официальный русский текст, радар его подставит. Радар проверяет poe2db ${watchOn() ? `каждые ${WATCH_MIN.ni} мин` : niHot() ? "каждый час" : "раз в несколько часов"} и присылает сигнал. Всё найденное сразу попадает в базу Крафт-помощника, русские названия — в поиск и Regex.</p>
     <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><button class="gbtn${!NIV.kind ? " on" : ""}" data-act="ni-kind" data-k="">все (${all.length})</button>${Object.keys(NI_KINDS).filter(k => cnt(k)).map(k => `<button class="gbtn${NIV.kind === k ? " on" : ""}" data-act="ni-kind" data-k="${k}">${esc(NI_KINDS[k])} (${cnt(k)})</button>`).join("")}
       <label class="sm" style="display:flex;gap:4px;align-items:center;width:auto"><input type="checkbox" id="ni-only" style="width:auto" ${NIV.only ? "checked" : ""}> только с данными</label>
       <input id="ni-q" placeholder="поиск по названию" value="${esc(NIV.q)}" style="width:200px"><button class="gbtn" data-act="ni-check">проверить poe2db сейчас</button></div>
@@ -5213,10 +5288,10 @@ function newItemsHtml() {
 // делает обзор по-русски (ИИ) и кладёт всё в базу Крафт-помощника с пометкой «предварительно». Это не официальные данные GGG.
 const VT_RSS = "https://vaal.tools/update-history.xml", VT_OVERVIEW = "https://vaal.tools/release-1-0";
 const VT = () => S.vt ||= { items: {}, pages: {}, reviews: [], ts: 0 };
-const vtEvery = () => niHot() ? 20 : 180;
+const vtEvery = () => watchOn() ? WATCH_MIN.vt : niHot() ? 20 : 180;
 async function vtPage(url, force) {
   const P = VT().pages, old = P[url];
-  if (!force && old && now() - old.ts < (url === VT_OVERVIEW ? (niHot() ? 3600 : 6 * 3600) : 7 * 86400)) return null;
+  if (!force && old && now() - old.ts < (url === VT_OVERVIEW ? (watchOn() ? 1800 : niHot() ? 3600 : 6 * 3600) : 7 * 86400)) return null;
   const html = await http(url, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 }), text = pnMainText(html).slice(0, 30000);
   if (text.length < 150) return null;
   const hash = md5(text), changed = !old || old.hash !== hash;
@@ -5286,12 +5361,13 @@ function vtCardHtml() {
   const V = VT(), items = Object.values(V.items).sort((a, b) => b.date - a.date), R = V.reviews || [], st = S.jobs?.["vaal.tools"];
   const L2 = x => Array.isArray(x) ? x : [];
   const rv = R[VTV.rev] || R[0], d = rv?.data || {};
-  return `<div class="card" style="margin-bottom:12px"><h3>🧪 vaal.tools — превью и находки 1.0</h3>
+  if (S.cfg.vt?.hidden) return `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">🧪 vaal.tools — карточка свёрнута${R[0] ? ` · последний обзор ${ago(R[0].ts)} назад` : ""} · <a href="#" data-act="vt-hide" data-v="0">показать</a></div>`;
+  return `<div class="card" style="margin-bottom:12px"><h3>🧪 vaal.tools — превью и находки 1.0 <a href="#" class="sm" data-act="vt-hide" data-v="1" style="float:right;font-weight:normal">свернуть</a></h3>
     <p class="muted sm">Сайт сообщества: превью 1.0, находки из видео и стримов, предварительные патч-ноуты, данные игры. Радар читает его ленту каждые ${vtEvery()} мин${S.sample ? ", делает обзор по-русски" : ""} и кладёт всё в базу Крафт-помощника с пометкой «предварительно». ${st?.ts ? `Проверено ${ago(st.ts)} назад.` : ""} <a href="#" data-act="vt-now">проверить сейчас</a> · <a href="https://vaal.tools/update-history/" target="_blank" rel="noopener">сайт</a> · <a href="${VT_OVERVIEW}" target="_blank" rel="noopener">обзор 1.0</a></p>
-    ${rv ? `<div style="border-left:3px solid var(--brass);padding:4px 10px;margin:6px 0"><div class="sm muted">Обзор от ${new Date(rv.ts * 1000).toLocaleString("ru-RU")}: ${esc(rv.titles.join(" · ").slice(0, 200))}${R.length > 1 ? ` · <a href="#" data-act="vt-rev" data-d="1">${VTV.rev + 1 < R.length ? "предыдущий" : ""}</a>${VTV.rev ? ` · <a href="#" data-act="vt-rev" data-d="-1">следующий</a>` : ""}` : ""}</div>
+    ${rv ? `<details id="vt-revbox" ${S.cfg.vt?.revOpen ? "open" : ""} style="margin:6px 0"><summary class="sm"><b>Обзор</b> от ${new Date(rv.ts * 1000).toLocaleString("ru-RU")}${S.cfg.vt?.revOpen ? "" : ` — ${esc(String(d.headline || "").slice(0, 140))}${String(d.headline || "").length > 140 ? "…" : ""}`} <span class="muted">(нажмите, чтобы ${S.cfg.vt?.revOpen ? "свернуть" : "развернуть"})</span></summary><div style="border-left:3px solid var(--brass);padding:4px 10px;margin:6px 0"><div class="sm muted">Обзор от ${new Date(rv.ts * 1000).toLocaleString("ru-RU")}: ${esc(rv.titles.join(" · ").slice(0, 200))}${R.length > 1 ? ` · <a href="#" data-act="vt-rev" data-d="1">${VTV.rev + 1 < R.length ? "предыдущий" : ""}</a>${VTV.rev ? ` · <a href="#" data-act="vt-rev" data-d="-1">следующий</a>` : ""}` : ""}</div>
       ${d.headline ? `<p>${esc(d.headline)}</p>` : ""}
       ${L2(d.items).sort((a, b) => (b.impact || 0) - (a.impact || 0)).map(x => `<div class="sm" style="padding:3px 0"><b>${esc(x.title)}</b> ${"★".repeat(Math.max(0, Math.min(5, x.impact || 0)))} <span class="tag">${esc(x.status || "")}</span> — ${esc(x.detail || "")}${x.url && /^https:\/\/vaal\.tools\//.test(x.url) ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>` : ""}</div>`).join("")}
-      ${[["builds", "Билды"], ["craft", "Крафт"], ["market", "Рынок на старте лиги"], ["watch", "Следить"]].filter(([k]) => L2(d[k]).length).map(([k, v]) => `<div class="sm" style="margin-top:4px"><b>${v}:</b> ${L2(d[k]).map(esc).join(" · ")}</div>`).join("")}</div>`
+      ${[["builds", "Билды"], ["craft", "Крафт"], ["market", "Рынок на старте лиги"], ["watch", "Следить"]].filter(([k]) => L2(d[k]).length).map(([k, v]) => `<div class="sm" style="margin-top:4px"><b>${v}:</b> ${L2(d[k]).map(esc).join(" · ")}</div>`).join("")}</div></details>`
       : S.sample ? `<p class="sm muted">Обзоров пока нет — появится, как только на сайте выйдет новая запись (или нажмите «сделать обзор»). <a href="#" data-act="vt-rev-now">сделать обзор последних записей</a></p>` : ""}
     <details ${VTV.open ? "open" : ""} id="vt-box"><summary class="sm">записи сайта (${items.length})</summary>${items.slice(0, 25).map(x => `<div class="sm" style="border-top:1px solid var(--line);padding:5px 0"><b>${esc(x.title)}</b> <span class="muted">${new Date(x.date * 1000).toLocaleDateString("ru-RU")}</span>
       ${x.commits.map(c => `${c.title && c.title !== x.title ? `<div><i>${esc(c.title)}</i></div>` : ""}<ul class="v">${c.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`).join("")}</div>`).join("")}</details></div>`;
@@ -5303,9 +5379,9 @@ function patchView() {
     <p class="muted sm">Официальные патч-ноуты и анонсы с форума pathofexile.com: радар проверяет их каждые ${pnEvery()} мин, ловит новые темы и правки (GGG часто дописывает изменения в последний момент) и присылает уведомление.
     ${ai ? "Новый патч-ноут сразу разбирается: ИИ выделяет самые важные изменения для билдов, крафта, механик, рынка и фарма." : "Важные строки выделяются по ключевым словам; подробный разбор делает версия радара в Claude — его можно получить от друга через «Обмен»."}
     Патч-ноуты сразу попадают в базу Крафт-помощника как самый свежий официальный источник.</p>
-    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём патч-ноут 1.0: GGG написали 3 декабря, что планируют опубликовать его 7 декабря (по тихоокеанскому времени). До 13 декабря радар проверяет форум каждые 10 минут.</p>` : ""}
+    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём официальный патч-ноут 1.0 от GGG (обещан на 7 декабря по тихоокеанскому времени, это ночь на 8-е по Киеву). Радар проверяет форум каждые ${pnEvery()} мин.</p>` : ""}
     <p class="muted sm">Проверено: ${S.patch.ts ? ago(S.patch.ts) + " назад" : "ещё не было"} · <a href="#" data-act="pn-now">проверить сейчас</a>${pnBusy ? ` · <b>Разбираю «${esc(pnBusy.title)}»: ${esc(pnBusy.step)} · ${Math.round((Date.now() - pnBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
-  if (!ths.length) return head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
+  if (!ths.length) return watchHtml() + head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
   const cur = S.patch.threads[PNV.open] || ths[0];
   const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, 20).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}</div>`;
   const A = S.patch.an[cur.id], s = A?.summary || {}, L2 = x => Array.isArray(x) ? x : [], it = n => A?.items?.[(+n || 0) - 1];
@@ -5348,7 +5424,7 @@ function patchView() {
       .filter(([k]) => H[k]?.length).map(([k, v]) => `<details ${k === "craft" ? "open" : ""}><summary class="sm"><b>${v}</b> (${H[k].length})</summary>${H[k].slice(0, 150).map(l => `<div class="sm">• ${esc(l)}</div>`).join("")}</details>`).join("")}` : "";
   }
   body += `<details style="margin-top:10px" ${PNV.full ? "open" : ""}><summary class="sm"><b>Полный текст</b></summary><pre class="sm" style="white-space:pre-wrap;max-height:600px;overflow:auto">${esc(cur.text)}</pre></details></div>`;
-  return head + newItemsHtml() + vtCardHtml() + list + body;
+  return watchHtml() + head + newItemsHtml() + vtCardHtml() + list + body;
 }
 // ---------------- Пассивное дерево: официальная выгрузка GGG (github.com/grindinggear/poe2-skilltree-export) ----------------
 // Радар следит за репозиторием: новый коммит или релиз → скачивает data.json, сжимает до нужного (название, свойства, тип узла, возвышение),
@@ -5414,7 +5490,7 @@ function treeDiff(A, B) {
 // ---------- сбор: коммиты и релизы репозитория GGG ----------
 S.tree ||= { snaps: [], an: {}, asc: {}, checked: 0, sha: "" };
 const TREE_HOT = [Date.parse("2026-12-06T00:00:00Z") / 1000, Date.parse("2026-12-15T00:00:00Z") / 1000]; // к 1.0 дерево могут выложить в любой момент
-const treeEvery = () => { const t = now(); return t >= TREE_HOT[0] && t < TREE_HOT[1] ? 15 : 360; };
+const treeEvery = () => { const t = now(); return watchOn() ? WATCH_MIN.tree : t >= TREE_HOT[0] && t < TREE_HOT[1] ? 15 : 360; };
 const TREE_CACHE = {}; // label → снимок (в памяти)
 async function treeLoad(label) { if (TREE_CACHE[label]) return TREE_CACHE[label]; const f = await readJson(`tree/${label}.json`, null); if (f) TREE_CACHE[label] = f; return f; }
 async function treeFetch(ref, meta) {
@@ -5548,7 +5624,7 @@ function treeView() {
   let h = `<div class="card" style="margin-bottom:12px"><h3>Пассивное дерево</h3>
     <p class="muted sm">Официальная выгрузка дерева от GGG (<a href="https://github.com/${TREE_REPO}" target="_blank" rel="noopener">github.com/${TREE_REPO}</a>): радар проверяет её каждые ${treeEvery()} мин, сохраняет каждую новую версию и показывает, что изменилось — ключевые и значимые узлы, гнёзда самоцветов, возвышения, какие свойства на дереве стали встречаться чаще или реже.
     ${ai ? "Новая версия сразу разбирается ИИ: что это значит для билдов, возвышений и рынка." : "Подробный разбор делает версия радара в Claude — его можно получить от друга через «Обмен»."}</p>
-    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ К 1.0 GGG анонсировали переработку дерева (сотни новых свойств, гнёзда самоцветов внутри кластеров) и 26 возвышений. Выгрузку дерева 1.0 радар заберёт, как только GGG её опубликуют, — до 15 декабря проверка каждые 15 минут.</p>` : ""}
+    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ К 1.0 GGG анонсировали переработку дерева (сотни новых свойств, гнёзда самоцветов внутри кластеров) и 26 возвышений. Выгрузку дерева 1.0 радар заберёт, как только GGG её опубликуют: сейчас проверка каждые ${treeEvery()} мин.</p>` : ""}
     <p class="muted sm">Проверено: ${S.tree.checked ? ago(S.tree.checked) + " назад" : "ещё не было"} · <a href="#" data-act="tr-now">проверить сейчас</a>${treeBusy ? ` · <b>Разбираю ${esc(treeBusy.title)}… ${Math.round((Date.now() - treeBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
   if (!L.length) return h + '<div class="empty">Дерево ещё не загружено: нажми «проверить сейчас» (первый раз скачает две последние версии, около 10 МБ).</div>';
   h += '<div id="tree-host"></div>'; // сюда переносится интерактивное дерево (виджет живёт между перерисовками)
@@ -5836,8 +5912,8 @@ const JOBS = [
   ["Вотчлист", collectTrade, () => S.cfg.trade.everyMin],
   ["YouTube", collectYouTube, () => S.cfg.youtube.everyMin],
   ["Bilibili", collectBilibili, () => S.cfg.bilibili.everyMin],
-  ["Reddit", collectReddit, () => S.cfg.reddit.everyMin],
-  ["Сливы 1.0", collectNews, () => S.cfg.news.everyMin],
+  ["Reddit", collectReddit, () => watchOn() ? Math.min(WATCH_MIN.reddit, S.cfg.reddit.everyMin) : S.cfg.reddit.everyMin],
+  ["Сливы 1.0", collectNews, () => watchOn() ? Math.min(WATCH_MIN.news, S.cfg.news.everyMin) : S.cfg.news.everyMin],
   ["Патч-ноуты GGG", collectPatchNotes, pnEvery],
   ["Пассивное дерево", () => collectTree(), treeEvery],
   ["Рынок редких", collectMarket, () => marketStale() > (S.cfg.market.classesPerRun || 3) ? Math.min(10, S.cfg.market.everyMin) : S.cfg.market.everyMin],
@@ -5846,8 +5922,8 @@ const JOBS = [
   ["База крафта", collectCraftKb, () => 60],
   ["Базы poe2db", () => collectBaseCat(), () => 360],
   ["Лутфильтр", lootJob, () => S.cfg.lootfilter.everyMin],
-  ["Автообмен", autoShareJob, () => 30],
-  ["Новое в 1.0", collectNewItems, () => niHot() ? 20 : 120],
+  ["Автообмен", autoShareJob, () => watchOn() ? WATCH_MIN.share : 30],
+  ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
   ["vaal.tools", () => collectVaalTools(), vtEvery]];
 const due = {};
 async function runJob(name, fn) {
@@ -5859,13 +5935,35 @@ async function runJob(name, fn) {
   await saveAll().catch(e => log("сохранение: " + e.message));
   renderStat();
 }
+// Патч-источники идут своей полосой: долгий сбор рынка или YouTube не задерживает проверку форума GGG
+const WATCH_JOBS = new Set(["Патч-ноуты GGG", "Пассивное дерево", "Новое в 1.0", "vaal.tools"]);
 async function tick(force) {
   if (S.running) return; S.running = true;
   try {
-    for (const [name, fn, every] of JOBS) {
+    for (const [name, fn, every] of JOBS) { if (WATCH_JOBS.has(name)) continue;
       if (force || !due[name] || Date.now() >= due[name]) { await runJob(name, fn); due[name] = Date.now() + Math.max(1, +every() || 1) * 60000; }
     }
   } finally { S.running = false; if (tab !== "settings" && tab !== "log") render(); }
+}
+let wRunning = false;
+async function wtick(force) {
+  if (wRunning) return; wRunning = true; let ran = false;
+  try {
+    for (const [name, fn, every] of JOBS) { if (!WATCH_JOBS.has(name)) continue;
+      if (force || !due[name] || Date.now() >= due[name]) { ran = true; await runJob(name, fn); due[name] = Date.now() + Math.max(1, +every() || 1) * 60000; }
+    }
+  } finally { wRunning = false; if (ran && !S.running && tab !== "settings" && tab !== "log") render(); }
+}
+// если режим патча включили или продлили — ближайшие проверки переносим на новые интервалы
+const watchResched = () => { for (const n of WATCH_JOBS) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000); for (const n of ["Reddit", "Сливы 1.0", "Автообмен"]) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000); };
+function watchHtml() {
+  const J = n => S.jobs[n] || {}, last = n => J(n).running ? "сейчас" : J(n).ts ? ago(J(n).ts) + " назад" : "—", next = n => due[n] ? Math.max(0, Math.round((due[n] - Date.now()) / 60000)) + " мин" : "—";
+  if (!watchOn()) return `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">Режим патча выключен: патч-источники проверяются в обычном темпе. <a href="#" data-act="watch" data-v="on">включить снова</a></div>`;
+  const rows = [["Форум GGG и переводы патч-ноута", "Патч-ноуты GGG", WATCH_MIN.patch], ["vaal.tools", "vaal.tools", WATCH_MIN.vt], ["Пассивное дерево", "Пассивное дерево", WATCH_MIN.tree], ["Новинки на poe2db", "Новое в 1.0", WATCH_MIN.ni], ["Reddit", "Reddit", WATCH_MIN.reddit], ["Сливы и новости", "Сливы 1.0", WATCH_MIN.news], ["Обмен с другом", "Автообмен", WATCH_MIN.share]];
+  return `<div class="card" style="margin-bottom:12px;border-left:3px solid var(--brass)"><h3>🔥 Режим патча — ещё ${watchLeft()} <span class="muted sm" style="font-weight:normal">(до ${new Date(watchUntil() * 1000).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })})</span></h3>
+    <p class="muted sm">Патч-ноут 1.0 и старт лиги: GGG и сайты дописывают информацию по нескольку раз в день, поэтому радар проверяет источники чаще обычного. Форум, poe2db, переводы, vaal.tools и дерево идут отдельной очередью — их не задерживает сбор рынка или видео. Всё новое сразу разбирается, попадает в Крафт-помощник и через пару минут уходит другу.</p>
+    <table class="sm"><tr><th>источник</th><th>каждые</th><th>проверено</th><th>следующая</th></tr>${rows.map(([t, n, m]) => `<tr><td>${t}</td><td>${m} мин</td><td>${last(n)}${J(n).ok === false ? ' <span class="down">ошибка</span>' : ""}</td><td>${J(n).running ? "идёт" : "через " + next(n)}</td></tr>`).join("")}</table>
+    <p class="sm"><a href="#" data-act="watch" data-v="now">проверить всё сейчас</a> · <a href="#" data-act="watch" data-v="ext">продлить на 2 дня</a> · <a href="#" data-act="watch" data-v="off">выключить</a></p></div>`;
 }
 
 // ---------------- интерфейс ----------------
@@ -6622,7 +6720,7 @@ function renderStat() {
   const bad = Object.entries(S.jobs).filter(([, j]) => j.ok === false).map(([n]) => n);
   const busy = Object.entries(S.jobs).find(([, j]) => j.running);
   $("#stat").innerHTML = (busy ? `сейчас: ${esc(busy[0])}…<br>` : "") + Object.entries(counts).map(([k, n]) => `${esc(k)}: ${n}`).join(" · ") +
-    ` · цен: ${Object.keys(S.prices.items).length}` + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
+    ` · цен: ${Object.keys(S.prices.items).length}` + (watchOn() ? ` · <b>🔥 режим патча</b>` : "") + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
 }
 
 $("#tabs").addEventListener("click", e => {
@@ -7219,8 +7317,9 @@ async function start() {
   if (leagueStartInfo().active) { tab = "start"; document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === "start")); }
   render(); renderStat();
   if (!S.cfg.youtube.apiKey) log("Добавьте ключ YouTube во вкладке «Настройки», чтобы собирать YouTube");
-  tick();
+  tick(); wtick();
   setInterval(() => tick(), 30000);
+  setInterval(() => wtick(), 20000);
   readGameLog(); setInterval(() => readGameLog(), 60000);
   if (UPD()) { await refreshUpdStatus(); checkUpdates(false); setInterval(() => checkUpdates(false), 6 * 3600 * 1000); }
   setInterval(() => { if (!["settings", "log"].includes(tab) && !["INPUT", "SELECT"].includes(document.activeElement?.tagName)) render(); renderStat(); }, 60000);
@@ -7276,7 +7375,8 @@ async function boot() {
     S.perm = await d.permissions.state().catch(() => S.perm); if (S.perm?.[FA] === "granted") return go(); show(S.perm);
   });
 }
-document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; if (e.target?.id === "ni-box") NIV.open = e.target.open; if (e.target?.id === "vt-box") VTV.open = e.target.open; }, true);
+document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; if (e.target?.id === "ni-box") NIV.open = e.target.open; if (e.target?.id === "vt-box") VTV.open = e.target.open;
+  if (e.target?.id === "vt-revbox" && !!S.cfg.vt?.revOpen !== e.target.open) { (S.cfg.vt ||= {}).revOpen = e.target.open; writeJson("config.json", S.cfg).catch(() => {}); render(); } }, true);
 window.__radar = { collectVaalTools, vtReview, vtKbChunks, collectNewItems, niFromPatches, niParsePopup, NIV, pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
