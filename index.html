@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.39.0";
+const APP_VERSION = "2.40.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2649,9 +2649,20 @@ $("#main").addEventListener("click", async e => {
       try { await ascAnalyze(lab, x.id); } catch (err) { log(`Разбор возвышения ${x.name}: ${err.message}`); } } })().finally(() => { TRV.allBusy = false; TRV.busyAsc = ""; render(); }); return; }
   if (a === "pn-now") { e.preventDefault(); runJob("Патч-ноуты GGG", collectPatchNotes).then(render); return; }
   if (a === "pn-open") { e.preventDefault(); PNV.open = e.target.closest("[data-id]").dataset.id; PNV.area = ""; render(); return; }
+  if (a === "pn-share") { e.preventDefault(); const b = e.target.closest("[data-id]"), id = b.dataset.id, how = b.dataset.how, T = S.patch.threads[id], A = S.patch.an[id]; if (!T || !A) return;
+    try {
+      if (how === "copy") { await navigator.clipboard.writeText(pnReportMd(T, A, false)); PNV.shareMsg = "Скопировано — вставьте в Telegram или Discord."; }
+      else if (how === "file") { const dir = S.dir + "/patch", f = `${dir}/${String(T.title).replace(/[^\p{L}\p{N} ._()-]+/gu, " ").trim().slice(0, 70)}.md`;
+        await S.desktop.fs.mkdir(dir, { recursive: true }); await S.desktop.fs.writeFile(f, pnReportMd(T, A, true), "utf8"); PNV.shareMsg = "Сохранено: " + f;
+        Promise.resolve().then(() => S.desktop.shell.showItemInFolder(f)).catch(() => {}); }
+      else if (how === "friend") { PNV.shareMsg = "Отправляю…"; render(); PNV.shareMsg = await autoSharePush(true); }
+    } catch (err) { PNV.shareMsg = "Ошибка: " + (err.message || err); }
+    return render(); }
   if (a === "pn-area") { e.preventDefault(); PNV.area = e.target.closest("[data-a]").dataset.a; render(); return; }
-  if (a === "pn-an") { e.preventDefault(); const id = e.target.closest("[data-id]").dataset.id; PNV.open = id; const tm = setInterval(() => tab === "patch" && render(), 5000);
-    patchAnalyze(id).catch(err => alertMini("Разбор патч-ноута: " + (err.message || err))).finally(() => { clearInterval(tm); render(); }); render(); return; }
+  if (a === "pn-an") { e.preventDefault(); const id = e.target.closest("[data-id]").dataset.id; PNV.open = id; PNV.err = "";
+    if (!S.sample) { PNV.err = "разбор делает ИИ — это работает только в версии радара в Claude"; return render(); }
+    if (pnBusy) { if (pnBusy.id !== id) S.patchQueue = [...new Set([...(S.patchQueue || []).filter(x => x !== id), id])]; return render(); } // занято — встаёт в очередь
+    patchAnalyze(id).catch(err => { PNV.err = err.message || String(err); log("Разбор патч-ноута: " + PNV.err); }).finally(() => { render(); pnRunQueue(); }); render(); return; }
   if (a === "kb-corr") { e.preventDefault(); const x = S.craftKb.corrections?.[e.target.closest("[data-id]")?.dataset.id]; if (x) { x.off = !x.off; await writeJson("craft_kb.json", S.craftKb); render(); } return; }
   if (a === "kb-note-save") { e.preventDefault(); const t = ($("#kb-note")?.value || "").trim(), nm = ($("#kb-note-t")?.value || "").trim() || "заметки " + new Date().toISOString().slice(0, 10);
     if (!t) { $("#kb-note-msg").textContent = "Вставь текст."; return; }
@@ -4969,6 +4980,7 @@ async function patchAnalyze(id, delta = false) {
   const T = S.patch.threads[id]; if (!T) throw new Error("нет такого патч-ноута");
   if (pnBusy) throw new Error("уже идёт разбор: " + pnBusy.title);
   pnBusy = { id, title: T.title, step: "", t0: Date.now() }; if (tab === "patch") render();
+  const pnTick = setInterval(() => { if (!pnBusy) return clearInterval(pnTick); if (tab === "patch" && !document.activeElement?.matches?.("input,textarea,select")) render(); }, 15000);
   const ask = (p) => Promise.race([S.sample.json(p, { modelTier: "complex" }), new Promise((_, rej) => setTimeout(() => rej(new Error("ИИ не ответил за 5 минут")), 300000))]);
   try {
     const src = delta ? (T.edits?.[0]?.added || []).join("\n") : T.text;
@@ -5019,6 +5031,7 @@ ${top.map((x, i) => `[${i + 1}] (${PN_AREAS[x.area]}, важность ${x.impac
     const rec = { ts: now(), delta, items: top, summary: sum || {}, parts: parts.length, src: T.hash };
     if (delta) { (S.patch.an[id].deltas ||= []).unshift(rec); } else S.patch.an[id] = rec;
     // самые важные — в «Сигналы»
+    asQueueNew("разбор патч-ноута");
     for (const x of top.filter(x => x.impact >= 4).slice(0, 12)) addAlert("patch-imp", id + md5(x.title).slice(0, 8), `📜 ${T.title}: ${x.title}${x.market ? " · рынок: " + x.market : ""}`, 9999, { url: T.url });
     await writeJson("patch_notes.json", S.patch);
     log(`Разбор патч-ноута «${T.title}»${delta ? " (правка)" : ""}: важных изменений ${top.length}, частей ${parts.length}`);
@@ -5026,10 +5039,10 @@ ${top.map((x, i) => `[${i + 1}] (${PN_AREAS[x.area]}, важность ${x.impac
   } finally { pnBusy = null; if (tab === "patch") render(); }
 }
 // без ИИ (у друзей): строки с явными изменениями баланса, разложенные по темам ключевыми словами
-const PN_KW = [["craft", /orb|essence|omen|catalyst|fractur|desecrat|recombin|alloy|rune|soul core|crafting|reforg|vaal orb|exalt|chaos orb|divine/i], ["skill", /skill|support|gem|spell|attack|minion|totem|herald|aura|curse/i],
-  ["unique", /unique/i], ["class", /ascendan|class|warrior|monk|ranger|sorceress|witch|mercenary|huntress|druid|shadow|duelist|templar|marauder/i], ["endgame", /atlas|waystone|map|tablet|pinnacle|boss|breach|expedition|delirium|ritual|abyss|incursion|temple/i],
-  ["item", /modifier|base type|armour|evasion|energy shield|ring|amulet|belt|weapon|item level|implicit/i], ["economy", /trade|currency exchange|gold|vendor|market|stash/i]];
-const PN_CHANGE = /\b(now|no longer|increased|reduced|removed|reworked|replaced|new|added|changed|instead|can now|cannot|buff|nerf|from \d|to \d|\d+%)/i;
+const PN_KW = [["craft", /orb|essence|omen|catalyst|fractur|desecrat|recombin|alloy|rune|soul core|crafting|reforg|vaal orb|exalt|chaos orb|divine|сфер|эссенц|омен|предзнамен|катализ|фрактур|раскалыва|осквер|рекомбин|рун[аыу]|крафт|ваал|возвышени[ея] сфер|хаос|божествен/i], ["skill", /skill|support|gem|spell|attack|minion|totem|herald|aura|curse|умени|поддержк|камн|заклинан|атак|приспешн|тотем|вестник|аур[аы]|прокля/i],
+  ["unique", /unique|уникальн/i], ["class", /ascendan|class|warrior|monk|ranger|sorceress|witch|mercenary|huntress|druid|shadow|duelist|templar|marauder|восхожд|возвышени|класс|воин|монах|следопыт|чародейк|ведьм|наёмник|наемник|охотниц|друид|тень|дуэлянт|темплар|мародёр|мародер/i], ["endgame", /атлас|путев|табличк|скрижал|карт[аеуы] |босс|разлом|экспедиц|делириум|ритуал|бездн|эндгейм|atlas|waystone|map|tablet|pinnacle|boss|breach|expedition|delirium|ritual|abyss|incursion|temple/i],
+  ["item", /modifier|base type|armour|evasion|energy shield|ring|amulet|belt|weapon|item level|implicit|свойств|модификатор|аффикс|баз[аыу] |брон|уклонен|энергетическ|кольц|амулет|пояс|оружи|уровень предмета/i], ["economy", /trade|currency exchange|gold|vendor|market|stash|торгов|обмен валют|золот|торговц|рынок|тайник|вкладк/i]];
+const PN_CHANGE = /\b(now|no longer|increased|reduced|removed|reworked|replaced|new|added|changed|instead|can now|cannot|buff|nerf|from \d|to \d|\d+%)|теперь|больше не|увеличен|уменьшен|снижен|повышен|удал[её]н|убран|переработ|заменен|заменён|нов(ый|ая|ое|ые)|добавлен|изменен|изменён|вместо|было|\d+%/i;
 function pnHeuristic(text) {
   const out = {}; for (const ln of String(text || "").split("\n")) { const t = ln.replace(/^\s*-\s*/, "").trim(); if (/^table of contents$|^return to top$/i.test(t) || t.length < 25 || t.length > 400 || !PN_CHANGE.test(t) || /^fixed (a|an) (bug|issue|crash)/i.test(t) && !/damage|chance|modifier|craft/i.test(t)) continue;
     const t2 = t.replace(/Existing (versions of this )?items? can be (made better or worse|updated) (with|using) a Divine Orb[^.]*\.?/gi, ""); // это про уник, а не про крафт
@@ -5037,6 +5050,22 @@ function pnHeuristic(text) {
   return out;
 }
 const PNV = { open: null, area: "", q: "", full: false };
+// Отчёт о разборе патч-ноута текстом (Markdown): для Telegram/Discord или файла
+function pnReportMd(T, A, full = true) {
+  const s = A?.summary || {}, L = x => Array.isArray(x) ? x : [], it = n => A?.items?.[n - 1];
+  const o = [`# ${T.title}`, `${T.unofficial ? "Неофициальный перевод · " : ""}${T.author || "GGG"} · ${new Date((T.ts || 0) * 1000).toLocaleDateString("ru-RU")} · ${T.url}`, ""];
+  if (s.headline) o.push(s.headline, "");
+  if (L(s.top).length) { o.push("## Самое важное"); L(s.top).forEach((t, i) => it(t.n) && o.push(`${i + 1}. **${it(t.n).title}** — ${t.why || ""}`)); o.push(""); }
+  if (L(s.meta?.winners).length || L(s.meta?.losers).length) { o.push("## Мета"); L(s.meta?.winners).forEach(x => o.push(`⬆ ${x.build} — ${x.why}`)); L(s.meta?.losers).forEach(x => o.push(`⬇ ${x.build} — ${x.why}`)); o.push(""); }
+  if (L(s.craft).length) { o.push("## Крафт", ...L(s.craft).map(x => "• " + x), ""); }
+  if (L(s.farm).length) { o.push("## Фарм и атлас", ...L(s.farm).map(x => "• " + x), ""); }
+  if (s.market) { const m = [...L(s.market.buy).map(x => `💰 купить: ${x.what} — ${x.why}`), ...L(s.market.sell).map(x => `📉 продать: ${x.what} — ${x.why}`), ...L(s.market.watch).map(x => "👁 " + x)]; if (m.length) o.push("## Рынок", ...m, ""); }
+  if (L(s.actions).length) { o.push("## Что сделать", ...L(s.actions).map(x => "☐ " + x), ""); }
+  if (full && L(A?.items).length) { o.push(`## Все важные изменения (${A.items.length})`);
+    for (const [k, v] of Object.entries(PN_AREAS)) { const xs = A.items.filter(x => x.area === k); if (!xs.length) continue; o.push(`### ${v}`);
+      xs.forEach(x => o.push(`- **${x.title}** ${"★".repeat(x.impact || 0)} — ${x.detail || ""}${x.market ? ` · рынок: ${x.market}` : ""}${x.craft ? ` · крафт: ${x.craft}` : ""}`)); } }
+  o.push("", "— PoE 2 Meta Radar"); return o.join("\n");
+}
 function patchView() {
   const ths = Object.values(S.patch.threads || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
   const hot = now() < PN_HOT[1] && !ths.some(t => !t.unofficial && /1\.0|full release/i.test(t.title));
@@ -5053,7 +5082,12 @@ function patchView() {
   const ref = r => L2(r).map(n => it(n) ? `<a href="#pn-i${n}" title="${esc(it(n).title)}">[${n}]</a>` : "").join(" ");
   const stars = n => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
   let body = `<div class="card"><h3>${esc(cur.title)}</h3><p class="muted sm">${esc(cur.author || "GGG")} · ${new Date((cur.ts || 0) * 1000).toLocaleString("ru-RU")} · ${esc(cur.forum || "")} · ${num(cur.size || 0)} знаков · <a href="${esc(cur.url)}" target="_blank" rel="noopener">оригинал на форуме</a>
-    ${ai ? ` · <a href="#" data-act="pn-an" data-id="${esc(cur.id)}">${A ? "разобрать заново" : "разобрать (ИИ)"}</a>` : ""}</p>`;
+    ${ai ? ` · <a href="#" data-act="pn-an" data-id="${esc(cur.id)}">${A ? "разобрать заново" : "разобрать (ИИ)"}</a>` : ""}</p>
+    ${A ? `<div class="row sm" style="gap:8px;align-items:center;margin:4px 0 8px">📤 Поделиться разбором:
+      ${asSender() ? `<button class="gbtn" data-act="pn-share" data-how="friend" data-id="${esc(cur.id)}">отправить другу сейчас</button>` : ""}
+      <button class="gbtn" data-act="pn-share" data-how="copy" data-id="${esc(cur.id)}">скопировать кратко</button>
+      <button class="gbtn" data-act="pn-share" data-how="file" data-id="${esc(cur.id)}">сохранить в файл (.md)</button>
+      <span class="muted" id="pn-share-msg">${esc(PNV.shareMsg || "")}</span></div>` : ""}`;
   if (L2(cur.edits).length) body += `<details class="sm" style="margin:6px 0"><summary><b>Правки GGG (${cur.edits.length})</b> — последняя ${ago(cur.edits[0].ts)} назад: +${cur.edits[0].added.length} строк${cur.edits[0].removed.length ? `, убрано ${cur.edits[0].removed.length}` : ""}</summary>
     ${cur.edits[0].added.slice(0, 80).map(l => `<div style="color:var(--up)">+ ${esc(l)}</div>`).join("")}${cur.edits[0].removed.slice(0, 40).map(l => `<div class="down">− ${esc(l)}</div>`).join("")}
     ${L2(A?.deltas).length ? `<p><b>Разбор правки:</b> ${esc(A.deltas[0].summary?.headline || "")}</p>` : ""}</details>`;
@@ -5074,7 +5108,11 @@ function patchView() {
           <div>${esc(x.detail || "")}</div>${x.who ? `<div class="muted">Кому важно: ${esc(x.who)}</div>` : ""}${x.market ? `<div>💰 ${esc(x.market)}</div>` : ""}${x.craft ? `<div>⚒ ${esc(x.craft)}</div>` : ""}${x.en ? `<div class="muted" style="font-style:italic">«${esc(x.en)}»</div>` : ""}</div>`).join("")}`;
   } else {
     const H = pnHeuristic(cur.text), n = Object.values(H).reduce((a, l) => a + l.length, 0);
-    body += pnBusy?.id === cur.id ? `<p>Разбираю: ${esc(pnBusy.step)}…</p>` : ai ? `<p class="sm">Разбора ещё нет. <button class="btn pri" data-act="pn-an" data-id="${esc(cur.id)}">Разобрать (ИИ)</button> ${cur.size > 60000 ? `<span class="muted">большой патч-ноут — разбор займёт несколько минут</span>` : ""}</p>` : "";
+    const qPos = (S.patchQueue || []).map(x => x.replace(/#delta$/, "")).indexOf(cur.id);
+    body += pnBusy?.id === cur.id ? `<div class="sm" style="border-left:3px solid var(--brass);padding:6px 10px;margin:8px 0">⏳ <b>Идёт разбор</b>: ${esc(pnBusy.step || "готовлю текст")} · прошло ${Math.max(0, Math.round((Date.now() - pnBusy.t0) / 60000))} мин. Страница обновляется сама, можно уйти на другие вкладки — разбор продолжится.</div>`
+      : qPos >= 0 ? `<p class="sm">🕒 В очереди на разбор${qPos ? ` (${qPos + 1}-й)` : ""} — сейчас разбирается «${esc(pnBusy?.title || "")}», этот начнётся следом.</p>`
+      : PNV.err && PNV.open === cur.id ? `<p class="down sm">Разбор не получился: ${esc(PNV.err)} <button class="btn" data-act="pn-an" data-id="${esc(cur.id)}">Попробовать ещё раз</button></p>`
+      : pnBusy ? `<p class="sm">Разбора ещё нет. Сейчас идёт разбор «${esc(pnBusy.title)}» (${esc(pnBusy.step || "")}). <button class="btn pri" data-act="pn-an" data-id="${esc(cur.id)}">Поставить в очередь</button></p>` : ai ? `<p class="sm">Разбора ещё нет. <button class="btn pri" data-act="pn-an" data-id="${esc(cur.id)}">Разобрать (ИИ)</button> ${cur.size > 60000 ? `<span class="muted">большой патч-ноут — разбор займёт несколько минут</span>` : ""}</p>` : "";
     body += n ? `<h4>Изменения по ключевым словам (${n})</h4>${[["craft", "Крафт и валюта"], ["class", "Классы и восхождения"], ["skill", "Умения"], ["unique", "Уникальные предметы"], ["item", "Предметы и моды"], ["endgame", "Атлас и эндгейм"], ["economy", "Экономика"], ["mech", "Прочее"]]
       .filter(([k]) => H[k]?.length).map(([k, v]) => `<details ${k === "craft" ? "open" : ""}><summary class="sm"><b>${v}</b> (${H[k].length})</summary>${H[k].slice(0, 150).map(l => `<div class="sm">• ${esc(l)}</div>`).join("")}</details>`).join("")}` : "";
   }
@@ -5149,7 +5187,7 @@ const treeEvery = () => { const t = now(); return t >= TREE_HOT[0] && t < TREE_H
 const TREE_CACHE = {}; // label → снимок (в памяти)
 async function treeLoad(label) { if (TREE_CACHE[label]) return TREE_CACHE[label]; const f = await readJson(`tree/${label}.json`, null); if (f) TREE_CACHE[label] = f; return f; }
 async function treeFetch(ref, meta) {
-  const d = await http(`https://raw.githubusercontent.com/${TREE_REPO}/${ref}/data.json`, { minGap: 1, priority: true });
+  const d = await http(meta.url || `https://raw.githubusercontent.com/${TREE_REPO}/${ref}/data.json`, { minGap: 1, priority: true, maxWait: 600000 });
   if (!d?.nodes) throw new Error("в data.json нет узлов");
   const label = String(meta.label).replace(/[^\w.-]+/g, "_"), T = treeCompact(d, { ...meta, label });
   await S.desktop.fs.mkdir(S.dir + "/tree", { recursive: true }).catch(() => {});
@@ -5185,7 +5223,29 @@ async function collectTree(force) {
     addAlert("tree", b.label, msg, 9999, { url: `https://github.com/${TREE_REPO}` }); notify(msg, { group: !!big }).catch(() => {});
     if (S.sample && S.cfg.tree?.autoAnalyze !== false && a && b) treeAnalyze(a.label, b.label).catch(e => log("Разбор дерева: " + e.message));
   }
-  return `версий: ${S.tree.snaps.length}, последний коммит ${c.sha.slice(0, 7)}${news.length ? ", новое: " + news.join(", ") : ""}`;
+  const pd = await treeProbePoe2db().catch(e => { log("Дерево (poe2db): " + e.message); return ""; });
+  return `версий: ${S.tree.snaps.length}, последний коммит ${c.sha.slice(0, 7)}${news.length ? ", новое: " + news.join(", ") : ""}${pd ? "; " + pd : ""}`;
+}
+// Дерево новой версии часто появляется на poe2db раньше выгрузки GGG (из данных клиента/превью). Формат у poe2db тот же, что у GGG.
+const TREE_POE2DB_VERS = ["1.0", "1.0.0", "1.0.0-preview", "1.0-preview"];
+async function treeProbePoe2db() {
+  const st = S.tree.poe2db ||= {}; const out = [];
+  for (const v of TREE_POE2DB_VERS) {
+    const url = `https://poe2db.tw/data/passive-skill-tree/${v}/data_us.json`; let d;
+    try { d = await http(url, { minGap: 2, maxWait: 600000 }); } catch (e) { if (!/HTTP 404/.test(e.message)) log(`Дерево poe2db ${v}: ${e.message}`); continue; }
+    if (!d?.nodes || Object.keys(d.nodes).length < 1000) continue;
+    const h = md5(JSON.stringify(Object.keys(d.nodes).sort()) + JSON.stringify((d.classes || []).map(c => (c.ascendancies || []).map(a => a.id + a.name))) + Object.values(d.nodes).reduce((a, n) => a + (n.stats || []).join("").length, 0));
+    if (st[v]?.hash === h) continue;
+    const prevLast = [...S.tree.snaps].reverse().find(x => !/^poe2db-/.test(x.label));
+    const T = await treeFetch(v, { url, label: "poe2db-" + v, title: `дерево ${v} с poe2db (раньше официальной выгрузки GGG)`, ts: now(), src: "poe2db" });
+    const firstSeen = !st[v]; st[v] = { hash: h, ts: now() };
+    const P = prevLast && await treeLoad(prevLast.label), d2 = P && treeDiff(P, T);
+    const msg = `🌳 ${firstSeen ? "На poe2db появилось" : "На poe2db обновилось"} пассивное дерево ${v}${d2 ? ` — против ${prevLast.label}: узлов +${d2.added.length} / −${d2.removed.length} / изменено ${d2.changed.length}${d2.ascAdded.length ? `, новые возвышения: ${d2.ascAdded.map(x => x.name).join(", ")}` : ""}` : ""}`;
+    addAlert("tree", "poe2db-" + v + h.slice(0, 6), msg, 9999, { url: "https://poe2db.tw/us/passive-skill-tree" }); notify(msg, { group: true }).catch(() => {});
+    if (S.sample && S.cfg.tree?.autoAnalyze !== false && prevLast) treeAnalyze(prevLast.label, T.label).catch(e => log("Разбор дерева: " + e.message));
+    out.push(`poe2db ${v}: ${firstSeen ? "новое" : "обновлено"}`); await writeJson("tree_state.json", S.tree);
+  }
+  return out.join(", ");
 }
 // ---------- разбор ИИ ----------
 let treeBusy = null;
@@ -6978,7 +7038,7 @@ async function boot() {
   });
 }
 document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; }, true);
-window.__radar = { openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
+window.__radar = { pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
 </script>
