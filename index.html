@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.40.0";
+const APP_VERSION = "2.42.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -1562,6 +1562,7 @@ function makeShare({ config, secrets, guideIds, market, extras }) {
     if (Object.keys(S.craftKb?.corrections || {}).length) out.kbCorrections = S.craftKb.corrections;
     if ((S.craftQa || []).length) out.craftQa = S.craftQa.filter(r => !r.shared).slice(0, 40); // ответы Крафт-помощника: у друзей без Claude их не сделать // советы спидранеров: у друзей без Claude их не сделать
     if (Object.keys(S.tree?.an || {}).length || Object.keys(S.tree?.asc || {}).length) out.treeAn = { an: S.tree.an, asc: S.tree.asc };
+    if ((S.vt?.reviews || []).length) out.vtReviews = S.vt.reviews.filter(r => !r.shared).slice(0, 10);
     if (Object.keys(S.patch?.an || {}).length) out.patchAn = Object.fromEntries(Object.entries(S.patch.an).map(([k, a]) => [k, { ...a, thread: (({ text, edits, ...t }) => t)(S.patch.threads[k] || {}) }]));
     if (rv.length) out.newsReviews = Object.fromEntries(rv.map(x => [x.id, { ...x, review: { ...x.review, file: undefined } }]));
   }
@@ -1604,6 +1605,8 @@ async function importShare(d, { config, guides, market }) {
     if (d.treeAn) { for (const k of ["an", "asc"]) for (const [id, a] of Object.entries(d.treeAn[k] || {})) if (!S.tree[k][id] || (S.tree[k][id].ts || 0) < (a.ts || 0)) { S.tree[k][id] = { ...a, shared: true }; nG++; } await writeJson("tree_state.json", S.tree); }
     if (d.patchAn) { for (const [k, a] of Object.entries(d.patchAn)) { const { thread, ...an } = a; if (S.patch.an[k] && (S.patch.an[k].ts || 0) >= (an.ts || 0)) continue; S.patch.an[k] = { ...an, shared: true };
         if (!S.patch.threads[k] && thread?.id) S.patch.threads[k] = { ...thread, text: "", shared: true }; nG++; } await writeJson("patch_notes.json", S.patch); }
+    if (Array.isArray(d.vtReviews)) { const V = VT(), have = new Set((V.reviews || []).map(r => r.ts + (r.guids || []).join())); for (const r of d.vtReviews) if (r?.data && !have.has(r.ts + (r.guids || []).join())) { V.reviews.push({ ...r, shared: true }); nG++; }
+      V.reviews.sort((a, b) => b.ts - a.ts); V.reviews = V.reviews.slice(0, 30); await writeJson("vaal_tools.json", V); }
     if (d.kbCorrections) { const C = S.craftKb.corrections ||= {}; for (const [k, x] of Object.entries(d.kbCorrections)) if (!C[k] || (C[k].ts || 0) < (x.ts || 0)) { C[k] = { ...x, off: C[k]?.off || false }; nG++; } await writeJson("craft_kb.json", S.craftKb); }
     if (d.craftNotes) { S.craftKb.notes ||= {}; for (const [k, n] of Object.entries(d.craftNotes)) if (!S.craftKb.notes[k] || S.craftKb.notes[k].shared) { S.craftKb.notes[k] = { ...n, shared: true }; nG++; } await writeJson("craft_kb.json", S.craftKb); }
     if (d.campTips) { for (const [id, t] of Object.entries(d.campTips)) if (!S.campTips[id] || (S.campTips[id].ts || 0) < (t.ts || 0)) { S.campTips[id] = t; nG++; } await writeJson("camp_tips.json", S.campTips); }
@@ -1671,7 +1674,7 @@ function ghApi(path, opt = {}) {
 function asMakePack() {
   const a = AS(), d = makeShare({ guideIds: a.guides !== false ? Object.keys(S.guides) : [], market: a.market !== false, extras: true });
   if (a.guides === false) for (const k of ["guides", "videos", "campTips", "newsReviews"]) delete d[k];
-  if (a.analysis === false) for (const k of ["treeAn", "patchAn"]) delete d[k];
+  if (a.analysis === false) for (const k of ["treeAn", "patchAn", "vtReviews"]) delete d[k];
   if (a.kb === false) for (const k of ["craftNotes", "kbCorrections", "craftQa"]) delete d[k];
   delete d.config; delete d.update;
   d.from = (a.name || "").trim(); d.auto = true;
@@ -2372,6 +2375,8 @@ function kbChunks() {
   for (const T of Object.values(S.patch?.threads || {})) { if (T.unofficial && (offBig || T.ru)) continue; // русский перевод — для чтения; в базу идёт английский, пока нет текста GGG
     const d = /1\.0|full release/i.test(T.title) ? Math.max(T.ts || 0, KB_RELEASE) : T.ts, lab = T.unofficial ? `НЕОФИЦИАЛЬНЫЙ перевод китайского патч-ноута «${T.title}» (названия могут отличаться от патч-ноута GGG)` : `патч-ноут GGG «${T.title}»`;
     for (const s0 of pnSections(T.text)) for (let i = 0; i < s0.text.length; i += 3500) out.push({ src: `${lab} — ${s0.h}`, url: T.url, text: s0.text.slice(i, i + 3500), kind: "patch", date: d || null }); }
+  try { out.push(...niKbChunks()); } catch (e) {}
+  try { out.push(...vtKbChunks()); } catch (e) {}
   for (const [f, n] of Object.entries(S.craftKb.notes || {})) for (const s of n.sections || []) out.push({ src: `заметки «${n.title}» — ${s.h}`, url: n.url || "", text: s.text, kind: "note", date: n.date || null });
   return out;
 }
@@ -2538,6 +2543,7 @@ async function craftAsk(q, budget) {
 Правила:
 - Опирайся в первую очередь на БАЗУ ЗНАНИЙ ниже (гайды и видео автора) и указывай номера источников [n] у шагов. Если чего-то нет в базе и ты добавляешь из общих знаний — пометь шаг "from_kb": false.
 - Официальный патч-ноут GGG важнее любого гайда той же даты: если гайд противоречит патч-ноуту, верен патч-ноут (запиши это в conflicts).
+- Новая лига начинается с нуля: предметы и валюту из прошлой лиги перенести нельзя. Не советуй «взять старый предмет» или «использовать запас» для новой лиги; старые (legacy) версии предметов есть только в Standard.
 - Свежесть — главный приоритет. Если источники противоречат друг другу, верно то, что в БОЛЕЕ НОВОМ источнике (материалы после 11.12.2026 всегда важнее раннего доступа); старое утверждение не используй вовсе.
   Каждое такое противоречие запиши в "conflicts": тема, номер старого и нового источника, что утверждал старый и что теперь верно (коротко, одной фразой). ИСПРАВЛЕНИЯ ниже уже проверены — они важнее любых источников; строки «⚠ УСТАРЕЛО» внутри источников тоже учитывай. 11 декабря 2026 вышла версия 1.0; материалы раньше этой даты — ранний доступ (0.x): если шаг опирается на механику, которая могла измениться, поставь у шага "maybe_outdated": true.
 - Не выдумывай названия предметов, сфер и модов: если не уверен в точном названии — так и скажи в gaps.
@@ -2658,6 +2664,15 @@ $("#main").addEventListener("click", async e => {
       else if (how === "friend") { PNV.shareMsg = "Отправляю…"; render(); PNV.shareMsg = await autoSharePush(true); }
     } catch (err) { PNV.shareMsg = "Ошибка: " + (err.message || err); }
     return render(); }
+  if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
+    try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
+  if (a === "vt-rev") { e.preventDefault(); VTV.rev = Math.max(0, Math.min((VT().reviews || []).length - 1, VTV.rev + +e.target.dataset.d)); render(); return; }
+  if (a === "vt-rev-now") { e.preventDefault(); const V = VT(), fresh = Object.values(V.items).sort((x, y) => y.date - x.date).slice(0, 4); e.target.textContent = "ИИ пишет обзор…";
+    vtReview(fresh, Object.values(V.pages).sort((x, y) => (y.changed || y.ts) - (x.changed || x.ts)).slice(0, 6)).catch(err => log("Обзор vaal.tools: " + err.message)).finally(() => render()); return; }
+  if (a === "ni-kind") { e.preventDefault(); NIV.kind = e.target.closest("[data-k]").dataset.k; NIV.open = true; render(); return; }
+  if (a === "ni-check") { e.preventDefault(); const st = S.jobs["Новое в 1.0"] ||= {}; e.target.textContent = "проверяю…";
+    for (const x of Object.values(NI().list)) if (!x.data) x.checked = 0; NI().pagesTs = 0;
+    try { st.info = await collectNewItems(); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("Новое в 1.0: " + st.info); NIV.open = true; render(); return; }
   if (a === "pn-area") { e.preventDefault(); PNV.area = e.target.closest("[data-a]").dataset.a; render(); return; }
   if (a === "pn-an") { e.preventDefault(); const id = e.target.closest("[data-id]").dataset.id; PNV.open = id; PNV.err = "";
     if (!S.sample) { PNV.err = "разбор делает ИИ — это работает только в версии радара в Claude"; return render(); }
@@ -3275,7 +3290,7 @@ const PF = { cat: "all", q: "", key: "ch24", dir: "desc", minVal: "", minList: "
 // Группы сигналов: каждую можно выключить на вкладке «Сигналы» (выключенная не попадает в список и не шлёт уведомлений)
 const ALERT_GROUPS = [["build", "Билды и горячие видео", ["trend", "new", "hot"]], ["price", "Цены", ["price"]], ["trade", "Вотчлист торговли", ["trade"]],
   ["metacraft", "Метовые крафты", ["metacraft"]], ["kb", "Гайды и видео по крафту", ["craftkb", "craftkb-upd", "craftkb-vid"]], ["tg", "Посты Telegram-каналов", ["craftkb-tg"]],
-  ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]]];
+  ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]], ["new10", "Новинки 1.0 на poe2db", ["newitems"]], ["vt", "vaal.tools: превью и находки", ["vaaltools"]]];
 const alertGroup = kind => (ALERT_GROUPS.find(g => g[2].includes(kind)) || [kind])[0];
 const alertOff = kind => !!S.cfg.alertsOff?.[alertGroup(kind)];
 // пост Telegram по теме: нужно хотя бы 2 игровых/крафтовых слова (русских или английских)
@@ -3505,6 +3520,10 @@ function lfRenderBlock(b) {
 const lfKnownBases = text => new Set([...text.matchAll(/"([^"]+)"/g)].map(m => m[1]));
 function lfMarketBases(known) {
   const out = { rare: [], normal: [], craft: [], craftUnknown: [], top79: [] }, c = S.cfg.lootfilter;
+  // флаконы и обереги отдельно (даже если «все хай-тир базы» выключены): лучшая база флакона жизни и маны + все виды оберегов
+  if (c.flaskCharm !== false) { const C = S.baseCat.cls || {};
+    out.flask = [...(C["flask.life"]?.top || []).slice(0, c.flaskTop ?? 1), ...(C["flask.mana"]?.top || []).slice(0, c.flaskTop ?? 1)].filter(b => known.has(b)).sort();
+    out.charm = (C.charm?.top || []).filter(b => known.has(b)).sort(); }
   const own = String(c.craftBases || "").split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
   for (const b of own) (known.has(b) ? out.craft : out.craftUnknown).push(b);
   if (!c.market) { out.craft = [...new Set(out.craft)].sort(); return out; }
@@ -3558,6 +3577,9 @@ function lfRadarBlocks(mk, bi) {
   if (mk.craft?.length) out.push(`Show # PoE2MetaRadar: craft bases (normal/magic)`, "\tRarity Normal Magic", `\tItemLevel >= ${S.cfg.lootfilter.craftIlvl ?? 81}`,
     `\tBaseType == ${lfQ(mk.craft)}`, "\tSetFontSize 38", "\tSetTextColor 230 230 230 255", "\tSetBorderColor 120 200 255 255", "\tSetBackgroundColor 10 30 45 220", "\tMinimapIcon 2 Blue Square", "");
   // самые топовые базы уровня 79–80 (выше — уже в правиле выше): чуть тусклее, без звука
+  const fI = S.cfg.lootfilter.flaskIlvl ?? S.cfg.lootfilter.craftIlvl ?? 81, fc = [...(mk.flask || []), ...(mk.charm || [])];
+  if (fc.length) out.push(`Show # PoE2MetaRadar: top flasks and charms ilvl ${fI}+ (normal/magic)`, "\tRarity Normal Magic", `\tItemLevel >= ${fI}`, `\tBaseType == ${lfQ(fc)}`,
+    "\tSetFontSize 38", "\tSetTextColor 230 230 230 255", "\tSetBorderColor 120 255 160 255", "\tSetBackgroundColor 10 40 25 220", "\tMinimapIcon 2 Green Circle", "");
   const i79 = Math.max(1, S.cfg.lootfilter.hiTier79Ilvl ?? 79), iC = S.cfg.lootfilter.craftIlvl ?? 81;
   if (mk.top79?.length && i79 < iC) out.push(`Show # PoE2MetaRadar: top bases ilvl ${i79}-${iC - 1} (normal/magic)`, "\tRarity Normal Magic", `\tItemLevel >= ${i79}`, `\tItemLevel < ${iC}`,
     `\tBaseType == ${lfQ(mk.top79)}`, "\tSetFontSize 36", "\tSetTextColor 200 200 200 255", "\tSetBorderColor 80 150 200 255", "\tSetBackgroundColor 10 25 35 200", "\tMinimapIcon 2 Cyan Square", "");
@@ -4962,6 +4984,9 @@ async function collectPatchNotes() {
     } catch (e) { log(`Патч-ноуты «${t.title}»: ${e.message}`); }
   }
   const ER = await collectEarlyPatchNotes(false);
+  // разборы крупных патчей, сделанные по старым правилам (советы «купить старые предметы» для новой лиги), переделываем один раз
+  if (S.sample) for (const [k, a] of Object.entries(S.patch.an || {})) { const T = S.patch.threads[k];
+    if (!a.shared && !a.redo && (a.rules || 0) < PN_RULES && pnLeagueStart(T) && T?.text) { a.redo = now(); S.patchQueue = [...new Set([...(S.patchQueue || []), k])]; } }
   S.patch.ts = now(); await writeJson("patch_notes.json", S.patch);
   pnRunQueue();
   return `тем: ${Object.keys(S.patch.threads).length}, новых ${nNew + ER.nNew}, обновлено ${nUpd + ER.nUpd}${ER.nNew ? ` (из них неофициальных переводов: ${ER.nNew})` : ""}${first ? " (первое заполнение — без уведомлений)" : ""}`;
@@ -4975,6 +5000,13 @@ async function pnRunQueue() {
   try { await patchAnalyze(id.replace(/#delta$/, ""), id.endsWith("#delta")); } catch (e) { log("Разбор патч-ноута: " + e.message); }
   setTimeout(pnRunQueue, 1000);
 }
+// Новая лига = экономика с нуля: персонажи, предметы и валюта старой лиги в неё не переносятся (уходят в Standard).
+// Поэтому советы «купить/запасти старые предметы» или «продать то, что есть сейчас» для старта новой лиги бессмысленны.
+const LEAGUE_RESET_RULE = `ВАЖНО про экономику новой лиги: крупный патч (1.0, новая лига, content update) запускает НОВУЮ лигу — все начинают с нуля, предметы, валюту и персонажей из прошлой лиги перенести нельзя (они уходят в Standard).
+Поэтому НЕ советуй покупать, запасать или продавать старые (legacy) предметы и «то, что есть сейчас» в расчёте на новую лигу — это невозможно. Legacy-версии упоминай только как «в Standard старые версии сохранят силу», без советов по торговле ими.
+Советы по рынку давай для СТАРТА новой лиги: что будет в спросе и дорогим в первые дни (что выгодно фармить, подбирать и продавать), что подешевеет или будет в избытке (не переплачивать, не тратить), какие базы, валюта, руны, самоцветы и фрагменты станут нужны из-за изменений, на чём заработать в начале лиги.`;
+const PN_RULES = 2; // версия правил разбора: разборы крупных патчей по старым правилам радар переделает сам
+const pnLeagueStart = T => !!(T && (T.big || T.unofficial || PN_BIG.test(T.title || "")));
 async function patchAnalyze(id, delta = false) {
   if (!S.sample) throw new Error("разбор делает ИИ — это работает в версии радара в Claude");
   const T = S.patch.threads[id]; if (!T) throw new Error("нет такого патч-ноута");
@@ -4996,6 +5028,7 @@ async function patchAnalyze(id, delta = false) {
 Обычные исправления ошибок без влияния на баланс пропускай (кроме исправлений, которые меняют силу билда или крафт — их включай).
 Для каждого изменения: impact от 1 до 5 (5 — переворачивает мету, рынок или привычный крафт; 4 — сильно меняет популярный билд, механику или цену; 3 — заметно; 2 — мелочь для узкой группы).
 Пиши по-русски; названия умений, предметов, валют и механик — по-английски, как в игре, и рядом по-русски в скобках, если знаешь перевод. Не выдумывай: только то, что есть в тексте.
+${pnLeagueStart(T) ? LEAGUE_RESET_RULE + "\nПоле market у каждого изменения пиши так же: что это значит для цен и спроса на СТАРТЕ новой лиги." : ""}
 Ответ — только JSON: {"items": [{"area": "${Object.keys(PN_AREAS).join("|")}", "impact": 4, "title": "коротко что изменилось", "detail": "подробно, с числами из текста: было → стало, если указано",
  "en": "дословная цитата из патч-ноута до 220 символов", "who": "каким билдам/игрокам важно", "market": "как повлияет на цены и спрос (что подорожает/подешевеет) или null", "craft": "что меняется в крафте или null",
  "tags": ["названия умений/предметов/валют/механик по-английски"]}]}
@@ -5015,11 +5048,13 @@ ${parts[i]}`);
 {"headline": "3–5 предложений: что главное в этом патче",
  "top": [{"n": 1, "why": "почему это одно из самых важных изменений"}],
  "meta": {"winners": [{"build": "билд или архетип", "why": "почему выиграет", "refs": [1]}], "losers": [{"build": "…", "why": "…", "refs": [2]}]},
- "market": {"buy": [{"what": "предмет/валюта", "why": "…", "refs": [3]}], "sell": [{"what": "…", "why": "…", "refs": [4]}], "watch": ["за чем следить в первые дни"]},
+ "market": {"buy": [{"what": "предмет/валюта", "why": "…", "refs": [3]}], "sell": [{"what": "…", "why": "…", "refs": [4]}], "watch": ["за чем следить в первые дни"]},${pnLeagueStart(T) ? `
+ (для новой лиги: "buy" — что будет в спросе на старте: фармить, подбирать, продавать дорого или купить рано, пока дёшево; "sell" — что подешевеет или будет в избытке: не переплачивать, продавать сразу)` : ""}
  "craft": ["что меняется в крафте: новые и убранные способы, валюта, базы [n]"],
  "farm": ["как меняется фарм и атлас [n]"],
  "actions": ["конкретные действия игроку до и после выхода патча"]}
 В "top" — 10–15 самых важных пунктов по убыванию.
+${pnLeagueStart(T) ? LEAGUE_RESET_RULE + "\n\"actions\" — что сделать к старту и в первые дни лиги (а не со старыми предметами)." : ""}
 
 ПОПУЛЯРНЫЕ БИЛДЫ СЕЙЧАС (по видео за 2 недели): ${arch || "нет данных"}
 
@@ -5028,7 +5063,7 @@ ${craftPriceLines().split("\n").slice(0, 120).join("\n") || "нет"}
 
 ИЗМЕНЕНИЯ:
 ${top.map((x, i) => `[${i + 1}] (${PN_AREAS[x.area]}, важность ${x.impact}) ${x.title}: ${x.detail || ""}${x.market ? ` | рынок: ${x.market}` : ""}${x.craft ? ` | крафт: ${x.craft}` : ""}`).join("\n")}`);
-    const rec = { ts: now(), delta, items: top, summary: sum || {}, parts: parts.length, src: T.hash };
+    const rec = { ts: now(), delta, items: top, summary: sum || {}, parts: parts.length, src: T.hash, rules: PN_RULES, leagueStart: pnLeagueStart(T) };
     if (delta) { (S.patch.an[id].deltas ||= []).unshift(rec); } else S.patch.an[id] = rec;
     // самые важные — в «Сигналы»
     asQueueNew("разбор патч-ноута");
@@ -5059,12 +5094,207 @@ function pnReportMd(T, A, full = true) {
   if (L(s.meta?.winners).length || L(s.meta?.losers).length) { o.push("## Мета"); L(s.meta?.winners).forEach(x => o.push(`⬆ ${x.build} — ${x.why}`)); L(s.meta?.losers).forEach(x => o.push(`⬇ ${x.build} — ${x.why}`)); o.push(""); }
   if (L(s.craft).length) { o.push("## Крафт", ...L(s.craft).map(x => "• " + x), ""); }
   if (L(s.farm).length) { o.push("## Фарм и атлас", ...L(s.farm).map(x => "• " + x), ""); }
-  if (s.market) { const m = [...L(s.market.buy).map(x => `💰 купить: ${x.what} — ${x.why}`), ...L(s.market.sell).map(x => `📉 продать: ${x.what} — ${x.why}`), ...L(s.market.watch).map(x => "👁 " + x)]; if (m.length) o.push("## Рынок", ...m, ""); }
+  if (s.market) { const m = [...L(s.market.buy).map(x => `💰 ${A.leagueStart ? "в спросе на старте" : "купить"}: ${x.what} — ${x.why}`), ...L(s.market.sell).map(x => `📉 ${A.leagueStart ? "подешевеет" : "продать"}: ${x.what} — ${x.why}`), ...L(s.market.watch).map(x => "👁 " + x)]; if (m.length) o.push("## Рынок", ...m, ""); }
   if (L(s.actions).length) { o.push("## Что сделать", ...L(s.actions).map(x => "☐ " + x), ""); }
   if (full && L(A?.items).length) { o.push(`## Все важные изменения (${A.items.length})`);
     for (const [k, v] of Object.entries(PN_AREAS)) { const xs = A.items.filter(x => x.area === k); if (!xs.length) continue; o.push(`### ${v}`);
       xs.forEach(x => o.push(`- **${x.title}** ${"★".repeat(x.impact || 0)} — ${x.detail || ""}${x.market ? ` · рынок: ${x.market}` : ""}${x.craft ? ` · крафт: ${x.craft}` : ""}`)); } }
   o.push("", "— PoE 2 Meta Radar"); return o.join("\n");
+}
+// ================= Новое в 1.0: какие предметы, умения и базы добавлены и что о них уже известно (poe2db) =================
+// Список новинок берём из патч-ноута («Added a new Unique: …», «Added a new Skill: …» и т. д. — официальный текст GGG или перевод poe2db).
+// Данные (свойства, иконка, русское название) появляются на poe2db, когда они выгружают клиент игры: радар проверяет страницы по очереди и
+// присылает сигнал, когда данные появились. Новые базы ловим по спискам баз poe2db: всё, чего не было в прошлом снимке.
+const NI_KINDS = { unique: "Уникальный предмет", skill: "Умение", lineage: "Поддержка родословной", support: "Камень поддержки", spirit: "Камень духа", socketable: "Вставка / ядро", base: "База", currency: "Валюта", other: "Прочее" };
+const NI_RX = /^\s*(?:-\s*)?Added (?:a |an )?(?:new |)(Unique|Skill|Lineage Support Gem|Support Gem|Spirit Gem|Meta Gem|Socketable|Currency Item|Currency|Omen|Rune|Soul Core)\s*:\s*(.+?)\.?\s*$/gim;
+const NI_PAGES = ["One_Hand_Swords", "Two_Hand_Swords", "Daggers", "Traps", "Claws", "One_Hand_Axes", "Two_Hand_Axes", "One_Hand_Maces", "Two_Hand_Maces", "Sceptres", "Spears", "Flails", "Bows", "Crossbows", "Wands", "Staves",
+  "Quarterstaves", "Talismans", "Quivers", "Shields", "Bucklers", "Foci", "Gloves", "Boots", "Body_Armours", "Helmets", "Amulets", "Rings", "Belts", "Jewels", "Charms", "Life_Flasks", "Mana_Flasks",
+  "Stackable_Currency", "Omen", "Augment", "Map_Fragments", "Tablet", "Waystones", "Relics"];
+const NI = () => S.newItems ||= { ts: 0, list: {}, pages: {}, bases: {} };
+const niSlug = n => String(n).replace(/['’,:!?]/g, "").replace(/\s+/g, "_");
+const niKind = k => /^unique$/i.test(k) ? "unique" : /^skill$/i.test(k) ? "skill" : /lineage/i.test(k) ? "lineage" : /^support/i.test(k) ? "support" : /spirit/i.test(k) ? "spirit" : /socketable|soul core|rune/i.test(k) ? "socketable" : /currency|omen/i.test(k) ? "currency" : "other";
+const niHot = () => now() >= Date.UTC(2026, 11, 7) / 1000 && now() < Date.UTC(2026, 11, 16) / 1000;
+function niFromPatches() {
+  const N = NI(), list = N.list; let added = 0;
+  const ths = Object.values(S.patch?.threads || {}).filter(t => t.text && (t.big || t.unofficial) && !t.ru).sort((a, b) => (a.unofficial ? 1 : 0) - (b.unofficial ? 1 : 0)); // официальный текст — первым
+  for (const T of ths) for (const m of String(T.text).matchAll(NI_RX)) {
+    const name = m[2].replace(/\s+/g, " ").trim(), kind = niKind(m[1]), key = kind + ":" + name.toLowerCase();
+    if (!name || name.length > 60) continue;
+    if (!list[key]) { list[key] = { key, name, kind, src: T.unofficial ? "перевод патч-ноута" : "патч-ноут GGG", first: now() }; added++; }
+    else if (!T.unofficial) list[key].src = "патч-ноут GGG";
+  }
+  return added;
+}
+// карточка предмета/камня с poe2db: название, тип, свойства, моды, картинка
+function niParsePopup(html, kind) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const pops = [...doc.querySelectorAll(".newItemPopup")];
+  const pop = kind === "unique" ? pops.find(p => /Unique/i.test(p.className)) : /skill|support|lineage|spirit/.test(kind) ? pops.find(p => /Gem/i.test(p.className)) || pops[0] : pops[0];
+  if (!pop) return null;
+  const txt = el => el.textContent.replace(/\s+/g, " ").trim();
+  const names = [...pop.querySelectorAll(".itemHeader .itemName")].map(txt).filter(Boolean);
+  const img = pop.querySelector(".itemHeader img, img")?.getAttribute("src") || doc.querySelector(".itemboximage img")?.getAttribute("src") || "";
+  const props = [...pop.querySelectorAll(".property, .requirements")].map(txt).filter(Boolean).slice(0, 8);
+  const mods = [...pop.querySelectorAll(".implicitMod, .explicitMod, .enchantMod, .secDescrText, .runeMod")].map(txt).filter(t => t && !/\[-?\d+(\.\d+)?\]$/.test(t)).slice(0, 24); // служебные строки вида «base is projectile [1]» — убираем
+  if (!names.length || (!mods.length && !props.length)) return null;
+  return { name: names[0], type: names[1] || "", props, mods, img: img.startsWith("//") ? "https:" + img : img };
+}
+async function niProbe(it) {
+  const slug = niSlug(it.name), get = lang => http(`https://poe2db.tw/${lang}/${encodeURIComponent(slug)}`, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 });
+  let en; try { en = niParsePopup(await get("us"), it.kind); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; en = null; }
+  it.checked = now(); if (!en) return false;
+  let ru = null; try { ru = niParsePopup(await get("ru"), it.kind); } catch (e) {}
+  it.data = { ...en, ru: ru ? { name: ru.name, type: ru.type, props: ru.props, mods: ru.mods } : null, url: `https://poe2db.tw/us/${slug}`, ts: now() };
+  if (ru?.name && S.ruNames?.map && !S.ruNames.map[it.name.toLowerCase()]) S.ruNames.map[it.name.toLowerCase()] = ru.name; // русское название — для поиска и Regex
+  return true;
+}
+async function collectNewItems() {
+  const N = NI(); const nAnn = niFromPatches(), found = [];
+  const per = niHot() ? 20 : 10, again = (niHot() ? 1 : 6) * 3600;
+  const todo = Object.values(N.list).filter(x => !x.data && now() - (x.checked || 0) > again).sort((a, b) => (a.checked || 0) - (b.checked || 0)).slice(0, per);
+  for (const it of todo) { try { if (await niProbe(it)) found.push(it); } catch (e) { it.checked = now(); log(`Новое в 1.0 (${it.name}): ${e.message}`); if (/лимит|HTTP 429|HTTP 5\d\d/.test(e.message)) break; } }
+  // новые базы: сравниваем списки баз poe2db с прошлым снимком (первый снимок — точка отсчёта, без сигналов)
+  const newBases = [];
+  if (now() - (N.pagesTs || 0) > (niHot() ? 3 : 24) * 3600) {
+    for (const page of NI_PAGES) {
+      try { const html = await http(`https://poe2db.tw/us/${page}`, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 });
+        const doc = new DOMParser().parseFromString(html, "text/html"), cur = {};
+        for (const a of doc.querySelectorAll("a.whiteitem, a.currency, a.Currency")) { const n = a.textContent.trim() || a.querySelector("img")?.getAttribute("alt"); if (!n || n.length > 60 || !/[A-Za-z]/.test(n)) continue;
+          if (!cur[n]) cur[n] = { img: a.querySelector("img")?.getAttribute("src") || "", href: a.getAttribute("href") || "" }; }
+        if (!Object.keys(cur).length) continue;
+        const prev = N.pages[page];
+        if (prev) for (const [n, v] of Object.entries(cur)) if (!prev.includes(n) && !N.bases[n]) { N.bases[n] = { name: n, page, img: v.img, url: `https://poe2db.tw/us/${v.href || niSlug(n)}`, first: now() }; newBases.push(n); }
+        N.pages[page] = Object.keys(cur);
+      } catch (e) { if (!/HTTP 404/.test(e.message)) log(`Новое в 1.0 (список ${page}): ${e.message}`); }
+    }
+    N.pagesTs = now();
+  }
+  N.ts = now(); await writeJson("new_items.json", N);
+  if (found.length) { if (S.ruNames?.map) writeJson("names_ru.json", S.ruNames).catch(() => {}); S.kbChunksCache = null;
+    const msg = `📦 На poe2db появились данные новинок 1.0: ${found.length} — ${found.slice(0, 6).map(x => x.data.ru?.name ? `${x.data.ru.name} (${x.name})` : x.name).join(", ")}${found.length > 6 ? "…" : ""}`;
+    addAlert("newitems", "found" + md5(found.map(x => x.key).join()).slice(0, 8), msg, 9999, { url: "https://poe2db.tw/us/Version_1.0.0" }); notify(msg).catch(() => {}); }
+  if (newBases.length) { const msg = `🗡 На poe2db появились новые базы: ${newBases.length} — ${newBases.slice(0, 8).join(", ")}${newBases.length > 8 ? "…" : ""}`;
+    addAlert("newitems", "bases" + md5(newBases.join()).slice(0, 8), msg, 9999, { url: "https://poe2db.tw/us/Items" }); notify(msg).catch(() => {}); }
+  const all = Object.values(N.list), withData = all.filter(x => x.data).length;
+  return `объявлено новинок: ${all.length}${nAnn ? ` (+${nAnn})` : ""}, с данными: ${withData}${found.length ? ` (+${found.length})` : ""}, новых баз: ${Object.keys(N.bases).length}${newBases.length ? ` (+${newBases.length})` : ""}`;
+}
+// в базу знаний Крафт-помощника: всё, что известно о новинках
+function niKbChunks() {
+  const out = [];
+  for (const x of Object.values(NI().list)) { if (!x.data) continue; const d = x.data;
+    out.push({ src: `poe2db: новинка 1.0 — ${NI_KINDS[x.kind]} «${x.name}»${d.ru?.name ? ` (${d.ru.name})` : ""} (данные клиента игры)`, url: d.url, kind: "poe2db",
+      text: [`${x.name}${d.type ? " — " + d.type : ""}`, ...d.props, ...d.mods, d.ru ? `RU: ${d.ru.name}${d.ru.type ? " — " + d.ru.type : ""}: ${d.ru.mods.join("; ")}` : ""].filter(Boolean).join("\n").slice(0, 3500), date: d.ts }); }
+  const b = Object.values(NI().bases); if (b.length) out.push({ src: "poe2db: новые базы 1.0", url: "https://poe2db.tw/us/Items", kind: "poe2db", text: b.map(x => `${x.name} (${x.page.replace(/_/g, " ")})`).join("\n").slice(0, 3500), date: now() });
+  return out;
+}
+const NIV = { kind: "", q: "", only: false };
+function newItemsHtml() {
+  const N = NI(), all = Object.values(N.list), ru = rxRu();
+  if (!all.length && !Object.keys(N.bases).length) return `<div class="card" style="margin-bottom:12px"><h3>📦 Новое в 1.0</h3><p class="muted sm">Список новинок появится после того, как радар заберёт патч-ноут 1.0 (официальный или перевод).</p></div>`;
+  const q = NIV.q.trim().toLowerCase(), cnt = k => all.filter(x => x.kind === k).length;
+  const show = all.filter(x => (!NIV.kind || x.kind === NIV.kind) && (!NIV.only || x.data) && (!q || (x.name + " " + (x.data?.ru?.name || "")).toLowerCase().includes(q))).sort((a, b) => (b.data ? 1 : 0) - (a.data ? 1 : 0) || a.name.localeCompare(b.name));
+  const row = x => { const d = x.data, nm = d?.ru?.name && ru ? `<b>${esc(d.ru.name)}</b><br><span class="muted">${esc(x.name)}</span>` : `<b>${esc(x.name)}</b>${d?.ru?.name ? `<br><span class="muted">${esc(d.ru.name)}</span>` : ""}`;
+    const lines = d ? (d.mods.length ? d.mods : d.props).slice(0, 10).map((m, i) => { const r = d.ru?.mods?.[d.mods.length ? i : -1]; return `<li class="sm">${ru && r ? `${esc(r)}<br><span class="muted">${esc(m)}</span>` : esc(m)}</li>`; }).join("") : "";
+    return `<div style="border-top:1px solid var(--line);padding:8px 0;display:flex;gap:10px">${d?.img ? iconImg(d.img, 40) : `<span class="ico" style="width:40px;height:40px"></span>`}
+      <div style="flex:1"><div>${nm} <span class="tag">${esc(NI_KINDS[x.kind])}</span>${d?.type ? ` <span class="muted sm">${esc(d.ru?.type && ru ? d.ru.type : d.type)}</span>` : ""}</div>
+      ${d ? `${d.props.length && d.mods.length ? `<div class="muted sm">${esc(d.props.slice(0, 3).join(" · "))}</div>` : ""}<ul class="v">${lines}</ul><a class="sm" href="${esc(d.url)}" target="_blank" rel="noopener">poe2db</a>`
+        : `<div class="muted sm">данных пока нет — объявлено в ${esc(x.src || "патч-ноуте")}; ${x.checked ? `проверено ${ago(x.checked)} назад` : "ещё не проверяли"}</div>`}</div></div>`; };
+  const bases = Object.values(N.bases).sort((a, b) => a.page.localeCompare(b.page) || a.name.localeCompare(b.name));
+  return `<div class="card" style="margin-bottom:12px"><h3>📦 Новое в 1.0 <span class="muted sm">объявлено ${all.length} · с данными ${all.filter(x => x.data).length}${bases.length ? ` · новых баз ${bases.length}` : ""}</span></h3>
+    <p class="muted sm">Список новинок — из патч-ноута 1.0. Свойства, иконки и русские названия берутся с poe2db, как только они выгрузят клиент 1.0; до этого у большинства новинок данных нет. Радар проверяет poe2db ${niHot() ? "каждый час" : "раз в несколько часов"} и присылает сигнал. Всё найденное сразу попадает в базу Крафт-помощника, русские названия — в поиск и Regex.</p>
+    <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><button class="gbtn${!NIV.kind ? " on" : ""}" data-act="ni-kind" data-k="">все (${all.length})</button>${Object.keys(NI_KINDS).filter(k => cnt(k)).map(k => `<button class="gbtn${NIV.kind === k ? " on" : ""}" data-act="ni-kind" data-k="${k}">${esc(NI_KINDS[k])} (${cnt(k)})</button>`).join("")}
+      <label class="sm" style="display:flex;gap:4px;align-items:center;width:auto"><input type="checkbox" id="ni-only" style="width:auto" ${NIV.only ? "checked" : ""}> только с данными</label>
+      <input id="ni-q" placeholder="поиск по названию" value="${esc(NIV.q)}" style="width:200px"><button class="gbtn" data-act="ni-check">проверить poe2db сейчас</button></div>
+    <details ${NIV.open ? "open" : ""} id="ni-box"><summary class="sm">показать список (${show.length})</summary><div style="max-height:600px;overflow:auto">${show.slice(0, 200).map(row).join("")}</div></details>
+    ${bases.length ? `<details class="sm"><summary>Новые базы (${bases.length})</summary>${bases.map(b => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px 10px 2px 0">${b.img ? iconImg(b.img, 24) : ""}<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(ru && ruName(b.name) ? ruName(b.name) + " (" + b.name + ")" : b.name)}</a> <span class="muted">${esc(b.page.replace(/_/g, " "))}</span></span>`).join("")}</details>` : ""}</div>`;
+}
+// ================= vaal.tools: история обновлений (RSS) — превью 1.0, находки из видео, предварительные патч-ноуты, данные игры =================
+// Радар читает RSS https://vaal.tools/update-history.xml, забирает страницы, на которые ссылаются новые записи (камни, возвышения, обзор 1.0),
+// делает обзор по-русски (ИИ) и кладёт всё в базу Крафт-помощника с пометкой «предварительно». Это не официальные данные GGG.
+const VT_RSS = "https://vaal.tools/update-history.xml", VT_OVERVIEW = "https://vaal.tools/release-1-0";
+const VT = () => S.vt ||= { items: {}, pages: {}, reviews: [], ts: 0 };
+const vtEvery = () => niHot() ? 20 : 180;
+async function vtPage(url, force) {
+  const P = VT().pages, old = P[url];
+  if (!force && old && now() - old.ts < (url === VT_OVERVIEW ? (niHot() ? 3600 : 6 * 3600) : 7 * 86400)) return null;
+  const html = await http(url, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 }), text = pnMainText(html).slice(0, 30000);
+  if (text.length < 150) return null;
+  const hash = md5(text), changed = !old || old.hash !== hash;
+  P[url] = { url, text, hash, ts: now(), first: old?.first || now(), changed: changed ? now() : old.changed };
+  return changed ? P[url] : null;
+}
+async function collectVaalTools(force) {
+  const V = VT(), first = !Object.keys(V.items).length;
+  const xml = await http(VT_RSS, { text: true, ua: BROWSER_UA, headers: { Accept: "application/rss+xml, text/xml" }, minGap: 2 });
+  const doc = new DOMParser().parseFromString(xml, "text/xml"), fresh = [];
+  for (const it of doc.querySelectorAll("item")) {
+    const guid = it.querySelector("guid")?.textContent || it.querySelector("link")?.textContent; if (!guid || V.items[guid]) continue;
+    const d = new DOMParser().parseFromString(it.querySelector("description")?.textContent || "", "text/html");
+    const commits = [...d.querySelectorAll(".uh-commit")].map(c => ({ title: c.querySelector(".uh-commit-title")?.textContent.trim() || "", bullets: [...c.querySelectorAll("li")].map(li => li.textContent.replace(/\s+/g, " ").trim()) }));
+    const links = [...new Set([...d.querySelectorAll("a[href]")].map(a => a.getAttribute("href")).filter(h => /^https:\/\/vaal\.tools\//.test(h || "")))];
+    const date = Date.parse(it.querySelector("pubDate")?.textContent || "") / 1000 || now();
+    V.items[guid] = { guid, title: it.querySelector("title")?.textContent || "", link: it.querySelector("link")?.textContent || "", date, commits: commits.length ? commits : [{ title: "", bullets: [d.body?.textContent.trim().slice(0, 1500) || ""] }], links, first: now() };
+    // первое заполнение: в обзор и сигналы — только записи последних 2 дней
+    if (!first || now() - date < 2 * 86400) fresh.push(V.items[guid]);
+  }
+  // страницы, на которые ссылаются новые записи, и общий обзор 1.0
+  let nPages = 0; const pages = [];
+  for (const u of [...new Set(fresh.flatMap(x => x.links))].slice(0, 12)) { try { const p = await vtPage(u, true); if (p) { pages.push(p); nPages++; } } catch (e) { log(`vaal.tools ${u}: ${e.message}`); } }
+  try { const ov = await vtPage(VT_OVERVIEW, force); if (ov) { pages.push(ov); nPages++; } } catch (e) { log("vaal.tools обзор 1.0: " + e.message); }
+  V.ts = now(); await writeJson("vaal_tools.json", V);
+  if (fresh.length) {
+    const titles = fresh.flatMap(x => x.commits.map(c => c.title || x.title)).filter(Boolean);
+    if (S.sample && S.cfg.vt?.review !== false) vtReview(fresh, pages).catch(e => log("Обзор vaal.tools: " + e.message));
+    else addAlert("vaaltools", fresh.map(x => x.guid).join("|").slice(0, 120), `🧪 vaal.tools: ${titles.slice(0, 3).join(" · ")}`, 9999, { url: fresh[0].link || "https://vaal.tools/update-history/" });
+  }
+  return `записей: ${Object.keys(V.items).length}${fresh.length ? `, новых ${fresh.length}` : ""}, страниц: ${Object.keys(V.pages).length}${nPages ? ` (+${nPages})` : ""}`;
+}
+let vtBusy = false;
+async function vtReview(fresh, pages) {
+  if (vtBusy) return; vtBusy = true;
+  try {
+    const V = VT(), ctx = pages.map(p => `--- ${p.url}\n${p.text.slice(0, 3500)}`).join("\n\n").slice(0, 22000);
+    const ents = fresh.map(x => `[${kbDate(x.date)}] ${x.title}\n${x.commits.map(c => `${c.title ? c.title + ":\n" : ""}${c.bullets.map(b => "- " + b).join("\n")}`).join("\n")}\nссылки: ${x.links.join(" ")}`).join("\n\n");
+    const d = await S.sample.json(`Ты помогаешь игроку Path of Exile 2 готовиться к старту лиги 1.0 (11 декабря 2026). Ниже — новые записи с сайта vaal.tools (сообщество; превью 1.0, находки из видео и стримов, предварительный перевод утёкшего китайского патч-ноута, данные игры) и тексты страниц, на которые они ссылаются.
+Сделай обзор по-русски: что нового узнали и что это значит для билдов, крафта, атласа и рынка на СТАРТЕ лиги. Помечай, что это предварительные данные (превью, утечка, находка из видео) и может измениться.
+${LEAGUE_RESET_RULE}
+Названия умений, предметов и механик — по-английски, как в игре, рядом по-русски в скобках, если знаешь. Не выдумывай: только то, что есть в тексте ниже.
+Ответ — только JSON: {"headline": "1–3 предложения: главное", "items": [{"title": "что", "detail": "подробно, с числами из текста", "area": "build|class|skill|unique|item|craft|endgame|economy|other", "impact": 1-5, "status": "превью|утечка|находка из видео|данные игры|подтверждено", "url": "ссылка на vaal.tools из текста или null"}], "builds": ["что это значит для билдов"], "craft": ["для крафта"], "market": ["рынок на старте лиги: что будет в спросе, что подешевеет"], "watch": ["за чем следить дальше"]}
+НОВЫЕ ЗАПИСИ:
+${ents}
+
+СТРАНИЦЫ:
+${ctx}`, { modelTier: "default" });
+    if (!d || typeof d !== "object") return;
+    const rec = { ts: now(), guids: fresh.map(x => x.guid), titles: fresh.map(x => x.title), data: d };
+    V.reviews = [rec, ...(V.reviews || [])].slice(0, 30); await writeJson("vaal_tools.json", V);
+    addAlert("vaaltools", "rev" + md5(rec.guids.join()).slice(0, 10), `🧪 Обзор vaal.tools: ${String(d.headline || fresh[0].title).slice(0, 220)}`, 9999, { url: fresh[0].link || "https://vaal.tools/update-history/" });
+    notify(`Обзор vaal.tools: ${String(d.headline || fresh[0].title).slice(0, 250)}`).catch(() => {});
+    asQueueNew("обзор vaal.tools");
+    if (tab === "patch") render();
+  } finally { vtBusy = false; }
+}
+function vtKbChunks() {
+  const V = VT(), out = [], lab = "vaal.tools (предварительно: превью 1.0, утечки, находки из видео — может измениться)";
+  for (const x of Object.values(V.items).sort((a, b) => b.date - a.date).slice(0, 40))
+    out.push({ src: `${lab}: ${x.title}`, url: x.link, kind: "vaaltools", date: x.date, text: x.commits.map(c => `${c.title}\n${c.bullets.join("\n")}`).join("\n").slice(0, 3500) });
+  for (const p of Object.values(V.pages)) if (!/\/patch-notes\//.test(p.url)) for (let i = 0; i < Math.min(p.text.length, 14000); i += 3500) out.push({ src: `${lab}: ${p.url.replace("https://vaal.tools", "")}`, url: p.url, kind: "vaaltools", date: p.changed || p.ts, text: p.text.slice(i, i + 3500) });
+  return out;
+}
+const VTV = { open: false, rev: 0 };
+function vtCardHtml() {
+  const V = VT(), items = Object.values(V.items).sort((a, b) => b.date - a.date), R = V.reviews || [], st = S.jobs?.["vaal.tools"];
+  const L2 = x => Array.isArray(x) ? x : [];
+  const rv = R[VTV.rev] || R[0], d = rv?.data || {};
+  return `<div class="card" style="margin-bottom:12px"><h3>🧪 vaal.tools — превью и находки 1.0</h3>
+    <p class="muted sm">Сайт сообщества: превью 1.0, находки из видео и стримов, предварительные патч-ноуты, данные игры. Радар читает его ленту каждые ${vtEvery()} мин${S.sample ? ", делает обзор по-русски" : ""} и кладёт всё в базу Крафт-помощника с пометкой «предварительно». ${st?.ts ? `Проверено ${ago(st.ts)} назад.` : ""} <a href="#" data-act="vt-now">проверить сейчас</a> · <a href="https://vaal.tools/update-history/" target="_blank" rel="noopener">сайт</a> · <a href="${VT_OVERVIEW}" target="_blank" rel="noopener">обзор 1.0</a></p>
+    ${rv ? `<div style="border-left:3px solid var(--brass);padding:4px 10px;margin:6px 0"><div class="sm muted">Обзор от ${new Date(rv.ts * 1000).toLocaleString("ru-RU")}: ${esc(rv.titles.join(" · ").slice(0, 200))}${R.length > 1 ? ` · <a href="#" data-act="vt-rev" data-d="1">${VTV.rev + 1 < R.length ? "предыдущий" : ""}</a>${VTV.rev ? ` · <a href="#" data-act="vt-rev" data-d="-1">следующий</a>` : ""}` : ""}</div>
+      ${d.headline ? `<p>${esc(d.headline)}</p>` : ""}
+      ${L2(d.items).sort((a, b) => (b.impact || 0) - (a.impact || 0)).map(x => `<div class="sm" style="padding:3px 0"><b>${esc(x.title)}</b> ${"★".repeat(Math.max(0, Math.min(5, x.impact || 0)))} <span class="tag">${esc(x.status || "")}</span> — ${esc(x.detail || "")}${x.url && /^https:\/\/vaal\.tools\//.test(x.url) ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>` : ""}</div>`).join("")}
+      ${[["builds", "Билды"], ["craft", "Крафт"], ["market", "Рынок на старте лиги"], ["watch", "Следить"]].filter(([k]) => L2(d[k]).length).map(([k, v]) => `<div class="sm" style="margin-top:4px"><b>${v}:</b> ${L2(d[k]).map(esc).join(" · ")}</div>`).join("")}</div>`
+      : S.sample ? `<p class="sm muted">Обзоров пока нет — появится, как только на сайте выйдет новая запись (или нажмите «сделать обзор»). <a href="#" data-act="vt-rev-now">сделать обзор последних записей</a></p>` : ""}
+    <details ${VTV.open ? "open" : ""} id="vt-box"><summary class="sm">записи сайта (${items.length})</summary>${items.slice(0, 25).map(x => `<div class="sm" style="border-top:1px solid var(--line);padding:5px 0"><b>${esc(x.title)}</b> <span class="muted">${new Date(x.date * 1000).toLocaleDateString("ru-RU")}</span>
+      ${x.commits.map(c => `${c.title && c.title !== x.title ? `<div><i>${esc(c.title)}</i></div>` : ""}<ul class="v">${c.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`).join("")}</div>`).join("")}</details></div>`;
 }
 function patchView() {
   const ths = Object.values(S.patch.threads || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
@@ -5075,7 +5305,7 @@ function patchView() {
     Патч-ноуты сразу попадают в базу Крафт-помощника как самый свежий официальный источник.</p>
     ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём патч-ноут 1.0: GGG написали 3 декабря, что планируют опубликовать его 7 декабря (по тихоокеанскому времени). До 13 декабря радар проверяет форум каждые 10 минут.</p>` : ""}
     <p class="muted sm">Проверено: ${S.patch.ts ? ago(S.patch.ts) + " назад" : "ещё не было"} · <a href="#" data-act="pn-now">проверить сейчас</a>${pnBusy ? ` · <b>Разбираю «${esc(pnBusy.title)}»: ${esc(pnBusy.step)} · ${Math.round((Date.now() - pnBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
-  if (!ths.length) return head + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
+  if (!ths.length) return head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
   const cur = S.patch.threads[PNV.open] || ths[0];
   const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, 20).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}</div>`;
   const A = S.patch.an[cur.id], s = A?.summary || {}, L2 = x => Array.isArray(x) ? x : [], it = n => A?.items?.[(+n || 0) - 1];
@@ -5092,13 +5322,14 @@ function patchView() {
     ${cur.edits[0].added.slice(0, 80).map(l => `<div style="color:var(--up)">+ ${esc(l)}</div>`).join("")}${cur.edits[0].removed.slice(0, 40).map(l => `<div class="down">− ${esc(l)}</div>`).join("")}
     ${L2(A?.deltas).length ? `<p><b>Разбор правки:</b> ${esc(A.deltas[0].summary?.headline || "")}</p>` : ""}</details>`;
   if (A) {
+    if ((A.rules || 0) < PN_RULES && pnLeagueStart(cur)) body += `<p class="down sm">⚠ Этот разбор сделан до правила «новая лига начинается с нуля»: советы по рынку про старые предметы для новой лиги не годятся. ${ai ? (pnBusy?.id === cur.id || (S.patchQueue || []).includes(cur.id) ? "Радар уже переразбирает его." : `<button class="btn" data-act="pn-an" data-id="${esc(cur.id)}">Разобрать заново</button>`) : "Попросите друга с версией в Claude переразобрать."}</p>`;
     body += `${s.headline ? `<p style="font-size:1.05em">${esc(s.headline)}</p>` : ""}
       ${L2(s.top).length ? `<h4>Самое важное</h4><ol class="sm">${L2(s.top).map(t => it(t.n) ? `<li><b>${esc(it(t.n).title)}</b> ${stars(it(t.n).impact)} — ${esc(t.why || "")} <a href="#pn-i${t.n}">[${t.n}]</a></li>` : "").join("")}</ol>` : ""}
       <div class="split">
         <div>${L2(s.meta?.winners).length || L2(s.meta?.losers).length ? `<h4>Мета</h4>${L2(s.meta?.winners).map(x => `<div class="sm">⬆ <b>${esc(x.build)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}${L2(s.meta?.losers).map(x => `<div class="sm">⬇ <b>${esc(x.build)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}` : ""}
           ${L2(s.craft).length ? `<h4>Крафт</h4>${L2(s.craft).map(x => `<div class="sm">• ${esc(x)}</div>`).join("")}` : ""}
           ${L2(s.farm).length ? `<h4>Фарм и атлас</h4>${L2(s.farm).map(x => `<div class="sm">• ${esc(x)}</div>`).join("")}` : ""}</div>
-        <div>${s.market ? `<h4>Рынок</h4>${L2(s.market.buy).map(x => `<div class="sm">💰 купить: <b>${esc(x.what)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}${L2(s.market.sell).map(x => `<div class="sm">📉 продать: <b>${esc(x.what)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}${L2(s.market.watch).map(x => `<div class="sm">👁 ${esc(x)}</div>`).join("")}` : ""}
+        <div>${s.market ? `<h4>Рынок${A.leagueStart ? " на старте лиги" : ""}</h4>${L2(s.market.buy).map(x => `<div class="sm">💰 ${A.leagueStart ? "в спросе на старте" : "купить"}: <b>${esc(x.what)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}${L2(s.market.sell).map(x => `<div class="sm">📉 ${A.leagueStart ? "подешевеет" : "продать"}: <b>${esc(x.what)}</b> — ${esc(x.why)} ${ref(x.refs)}</div>`).join("")}${L2(s.market.watch).map(x => `<div class="sm">👁 ${esc(x)}</div>`).join("")}` : ""}
           ${L2(s.actions).length ? `<h4>Что сделать</h4>${L2(s.actions).map(x => `<div class="sm">☐ ${esc(x)}</div>`).join("")}` : ""}</div></div>
       <h4>Все важные изменения (${A.items.length})</h4>
       <div class="row" style="gap:6px;flex-wrap:wrap"><button class="gbtn${!PNV.area ? " on" : ""}" data-act="pn-area" data-a="">все</button>${Object.entries(PN_AREAS).filter(([k]) => A.items.some(x => x.area === k)).map(([k, v]) => `<button class="gbtn${PNV.area === k ? " on" : ""}" data-act="pn-area" data-a="${k}">${esc(v)} (${A.items.filter(x => x.area === k).length})</button>`).join("")}
@@ -5117,7 +5348,7 @@ function patchView() {
       .filter(([k]) => H[k]?.length).map(([k, v]) => `<details ${k === "craft" ? "open" : ""}><summary class="sm"><b>${v}</b> (${H[k].length})</summary>${H[k].slice(0, 150).map(l => `<div class="sm">• ${esc(l)}</div>`).join("")}</details>`).join("")}` : "";
   }
   body += `<details style="margin-top:10px" ${PNV.full ? "open" : ""}><summary class="sm"><b>Полный текст</b></summary><pre class="sm" style="white-space:pre-wrap;max-height:600px;overflow:auto">${esc(cur.text)}</pre></details></div>`;
-  return head + list + body;
+  return head + newItemsHtml() + vtCardHtml() + list + body;
 }
 // ---------------- Пассивное дерево: официальная выгрузка GGG (github.com/grindinggear/poe2-skilltree-export) ----------------
 // Радар следит за репозиторием: новый коммит или релиз → скачивает data.json, сжимает до нужного (название, свойства, тип узла, возвышение),
@@ -5615,7 +5846,9 @@ const JOBS = [
   ["База крафта", collectCraftKb, () => 60],
   ["Базы poe2db", () => collectBaseCat(), () => 360],
   ["Лутфильтр", lootJob, () => S.cfg.lootfilter.everyMin],
-  ["Автообмен", autoShareJob, () => 30]];
+  ["Автообмен", autoShareJob, () => 30],
+  ["Новое в 1.0", collectNewItems, () => niHot() ? 20 : 120],
+  ["vaal.tools", () => collectVaalTools(), vtEvery]];
 const due = {};
 async function runJob(name, fn) {
   const st = S.jobs[name] ||= {};
@@ -6243,6 +6476,8 @@ const VIEWS = {
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-cmk" style="width:auto" ${c.craftFromMarket !== false ? "checked" : ""}> брать дорогие базы с «Рынка» автоматически</label>
         <label class="sm muted" style="display:flex;flex-direction:column;gap:2px;width:auto">уровень предмета от<input id="lf-cilvl" type="number" min="1" max="100" value="${esc(c.craftIlvl ?? 81)}" style="width:80px"></label></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-hit" style="width:auto" ${c.hiTier !== false ? "checked" : ""}> все хай-тир базы: по 2 последние базы каждого типа защиты (броня, уклонение, ЭЩ, гибриды, рунные), оружия и флаконов; кольца, амулеты, пояса — все</label></div>
+      <div class="row" style="align-items:center"><label style="margin:0"><input type="checkbox" id="lf-fc" style="width:auto" ${c.flaskCharm !== false ? "checked" : ""}> флаконы и обереги: лучшая база флакона жизни и маны (${esc(((S.baseCat.cls || {})["flask.life"]?.top || [])[0] || "—")}, ${esc(((S.baseCat.cls || {})["flask.mana"]?.top || [])[0] || "—")}) и все виды оберегов (${((S.baseCat.cls || {}).charm?.top || []).length}), белые и синие от уровня предмета</label>
+        <input id="lf-fci" type="number" min="1" max="100" value="${esc(c.flaskIlvl ?? c.craftIlvl ?? 81)}" style="width:70px"><span class="sm muted">зелёная рамка; уровень предмета ограничивает, какие тиры свойств могут быть на флаконе или обереге</span></div>
       <div class="row" style="align-items:center"><label style="margin:0"><input type="checkbox" id="lf-h79" style="width:auto" ${c.hiTier79 ? "checked" : ""}> ещё показывать <b>самые топовые</b> базы уровня предмета от</label>
         <input id="lf-h79i" type="number" min="1" max="100" value="${esc(c.hiTier79Ilvl ?? 79)}" style="width:70px"><span class="sm muted">до ${esc((c.craftIlvl ?? 81) - 1)} — по одной последней базе на каждый тип защиты, оружия и флаконов (${hiTopAll().length} баз, в списке отмечены ★). Кольца, амулеты, пояса сюда не входят.</span></div>
       <p class="muted sm">Каталог баз с poe2db: ${Object.keys(S.baseCat.cls || {}).length ? `${hiTierAll().length} хай-тир баз по ${Object.keys(S.baseCat.cls).length} классам, обновлён ${ago(S.baseCat.ts)} назад` : "ещё не загружен"} · <a href="#" data-act="bc-now">обновить</a>${Object.keys(S.baseCat.cls || {}).length ? ` · <a href="#" data-act="bc-show">${MK.bcShow ? "скрыть список" : "показать список"}</a>` : ""}. Низкоуровневые базы с «Рынка» в фильтр больше не попадают.</p>
@@ -6401,6 +6636,7 @@ $("#main").addEventListener("input", e => {
   else if (id === "rxb-custom") { RXB.custom = e.target.value; render(); }
   else if (id === "rxs-q") { RXB.q = e.target.value; render(); }
   else if (id === "tab-q") { RXB.tabQ = e.target.value; render(); }
+  else if (id === "ni-q") { NIV.q = e.target.value; NIV.open = true; render(); }
   else if (id === "bp-src") { BP.src = e.target.value; }
   else if (id === "bp-name") { if (BP.cur) BP.cur.build.name = e.target.value; }
   else if (id === "mini-q") { MINI.q = e.target.value; render(); }
@@ -6442,6 +6678,7 @@ $("#main").addEventListener("change", async e => {
   else if (e.target.dataset?.alg) { (S.cfg.alertsOff ||= {})[e.target.dataset.alg] = !e.target.checked; RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
   else if (e.target.id === "al-desk") { S.cfg.notify.desktop = e.target.checked; if (e.target.checked && S.perm?.notifications !== "granted") S.desktop.notification?.requestPermission?.().then(r => { S.perm.notifications = r; }).catch(() => {}); RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
   else if (e.target.id === "al-tg") { S.cfg.notify.telegramOff = !e.target.checked; RXB.alOpen = true; await writeJson("config.json", S.cfg); render(); }
+  else if (e.target.id === "ni-only") { NIV.only = e.target.checked; NIV.open = true; render(); }
   else if (e.target.id === "tab-neg") { (S.cfg.rx ||= {}).tabNeg = e.target.checked; await writeJson("config.json", S.cfg); render(); }
   else if (e.target.dataset?.rxway != null) { const i = +e.target.dataset.rxway; e.target.checked ? RXB.way.add(i) : RXB.way.delete(i); render(); }
   else if (e.target.id === "nw-leaks") { NWS.leaks = e.target.checked; NWS.limit = 80; render(); }
@@ -6655,7 +6892,7 @@ $("#main").addEventListener("click", async e => {
   else if (act === "open-dir") S.desktop.shell.openPath(S.dir).catch(err => log(err.message));
   else if (act === "lf-build" || act === "lf-ns") {
     const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
-    Object.assign(c, { hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "" });
+    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "" });
     Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
       minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
       name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
@@ -6909,6 +7146,8 @@ async function start() {
   S.campTips = await readJson("camp_tips.json", {});
   S.craftKb = await readJson("craft_kb.json", { pages: {}, videos: {}, tg: {}, ts: 0 }); S.craftKb.pages ||= {}; S.craftKb.videos ||= {}; S.craftKb.tg ||= {}; S.craftKb.notes ||= {}; await kbLoadNotes().catch(() => {});
   S.baseCat = await readJson("base_catalog.json", { ts: 0, cls: {} }); S.baseCat.cls ||= {};
+  S.newItems = await readJson("new_items.json", null) || { ts: 0, list: {}, pages: {}, bases: {} };
+  S.vt = await readJson("vaal_tools.json", null) || { items: {}, pages: {}, reviews: [], ts: 0 };
   S.craftQa = await readJson("craft_qa.json", []); if (!Array.isArray(S.craftQa)) S.craftQa = [];
   S.guideExtra = await readJson("guide-extra.json", {});
   { const mj = await readJson("market.json", {}); S.market = mj.v === 2 ? mj : { v: 2 }; } // старые выборки могли быть с неверными категориями — собираем заново
@@ -7037,8 +7276,8 @@ async function boot() {
     S.perm = await d.permissions.state().catch(() => S.perm); if (S.perm?.[FA] === "granted") return go(); show(S.perm);
   });
 }
-document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; }, true);
-window.__radar = { pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
+document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; if (e.target?.id === "ni-box") NIV.open = e.target.open; if (e.target?.id === "vt-box") VTV.open = e.target.open; }, true);
+window.__radar = { collectVaalTools, vtReview, vtKbChunks, collectNewItems, niFromPatches, niParsePopup, NIV, pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
 </script>
