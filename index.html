@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.38.5";
+const APP_VERSION = "2.39.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2368,8 +2368,10 @@ function kbChunks() {
   for (const [id, v] of Object.entries(S.craftKb.videos || {})) (v.chunks || []).forEach((c, i) => out.push({ src: `видео «${v.title}» (${v.channel || ""}), часть ${i + 1}`, url: v.url, text: c, kind: "video", date: v.published || null }));
   for (const [id, t] of Object.entries(S.craftKb.tg || {})) out.push({ src: `Telegram ${id.split("/")[0]}: пост ${kbDate(t.date)}`, url: t.url, text: t.text, kind: "tg", date: t.date || null });
   // официальные патч-ноуты: патч-ноут 1.0 описывает игру после выхода, поэтому его дата для «свежести» — не раньше 11.12.2026
-  for (const T of Object.values(S.patch?.threads || {})) { const d = /1\.0|full release/i.test(T.title) ? Math.max(T.ts || 0, KB_RELEASE) : T.ts;
-    for (const s0 of pnSections(T.text)) for (let i = 0; i < s0.text.length; i += 3500) out.push({ src: `патч-ноут GGG «${T.title}» — ${s0.h}`, url: T.url, text: s0.text.slice(i, i + 3500), kind: "patch", date: d || null }); }
+  const offBig = Object.values(S.patch?.threads || {}).some(t => !t.unofficial && t.big && /1\.0|full release/i.test(t.title));
+  for (const T of Object.values(S.patch?.threads || {})) { if (T.unofficial && (offBig || T.ru)) continue; // русский перевод — для чтения; в базу идёт английский, пока нет текста GGG
+    const d = /1\.0|full release/i.test(T.title) ? Math.max(T.ts || 0, KB_RELEASE) : T.ts, lab = T.unofficial ? `НЕОФИЦИАЛЬНЫЙ перевод китайского патч-ноута «${T.title}» (названия могут отличаться от патч-ноута GGG)` : `патч-ноут GGG «${T.title}»`;
+    for (const s0 of pnSections(T.text)) for (let i = 0; i < s0.text.length; i += 3500) out.push({ src: `${lab} — ${s0.h}`, url: T.url, text: s0.text.slice(i, i + 3500), kind: "patch", date: d || null }); }
   for (const [f, n] of Object.entries(S.craftKb.notes || {})) for (const s of n.sections || []) out.push({ src: `заметки «${n.title}» — ${s.h}`, url: n.url || "", text: s.text, kind: "note", date: n.date || null });
   return out;
 }
@@ -4868,6 +4870,47 @@ function pnSections(text) {
   if (cur.t.join("").trim()) out.push(cur);
   return out.map(s => ({ h: s.h, text: s.t.join("\n").trim() }));
 }
+// ---------- Неофициальные ранние патч-ноуты: переводы китайской версии (Tencent выкладывает раньше GGG) ----------
+// poe2db переводит китайский патч-ноут на английский, Unstoppable — на русский. Это не текст GGG: названия могут отличаться,
+// поэтому такие записи помечены «неофициально», а как только выйдет патч-ноут GGG той же версии — в базе знаний он их заменяет.
+const PN_EARLY_DEF = [
+  { id: "early:poe2db:1.0.0", url: "https://poe2db.tw/us/Version_1.0.0", title: "1.0.0 — перевод китайского патч-ноута (poe2db)", author: "poe2db (перевод с китайского)", ver: "1.0.0", analyze: true },
+  { id: "early:unstoppable:1.0.0", url: "https://unstoppablepoe.com/news/patch-1-0-0/", title: "Патч 1.0.0 — русский перевод (Unstoppable)", author: "Unstoppable (перевод с китайского)", ver: "1.0.0", ru: true }];
+function pnMainText(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style,noscript,nav,header,footer,aside,form,iframe,svg,.navbar,.sidebar,.comments,#comments").forEach(n => n.remove());
+  const body = doc.body; if (!body) return "";
+  const total = (body.textContent || "").length; let best = body;
+  for (const el of body.querySelectorAll("article,main,section,div")) { const L = (el.textContent || "").length;
+    if (L >= total * 0.55 && L < (best.textContent || "").length && el.querySelector("h1,h2,h3") && el.querySelector("li")) best = el; }
+  return pnHtmlToText(best).replace(/\n{3,}/g, "\n\n").trim();
+}
+async function collectEarlyPatchNotes(first) {
+  const c = S.cfg.patch || {}; if (c.early === false) return { nNew: 0, nUpd: 0 };
+  const list = [...PN_EARLY_DEF, ...(c.earlyExtra || [])]; let nNew = 0, nUpd = 0;
+  for (const e of list) {
+    // официальный патч-ноут этой версии уже есть — неофициальный больше не нужен
+    if (Object.values(S.patch.threads).some(t => !t.unofficial && new RegExp("\\b" + e.ver.replace(/\.0$/, "").replace(/\./g, "\\.") + "(\\.0)?\\b").test(t.title) && t.big)) continue;
+    try {
+      const html = await http(e.url, { text: true, ua: BROWSER_UA, minGap: 2 }), text = pnMainText(html);
+      if (text.length < 3000) continue; // страницы ещё нет или заглушка
+      const hash = md5(text), old = S.patch.threads[e.id];
+      if (!old) { nNew++;
+        S.patch.threads[e.id] = { id: e.id, title: e.title, url: e.url, forum: "Неофициальный перевод", author: e.author, ts: now(), first: now(), hash, text, size: text.length, big: true, unofficial: true, ru: !!e.ru, ver: e.ver };
+        if (!first) { const msg = `🚨 Вышел ${e.ru ? "русский " : ""}перевод патч-ноута ${e.ver} (неофициально, с китайской версии): «${e.title}»`;
+          addAlert("patch", e.id, msg, 9999, { url: e.url }); notify(`${msg}\n${e.url}`, { group: true }).catch(() => {}); }
+        if (e.analyze && c.autoAnalyze !== false && S.sample) S.patchQueue = [...new Set([...(S.patchQueue || []), e.id])];
+      } else if (old.hash !== hash) { nUpd++;
+        const was = new Set(String(old.text).split("\n").map(x => x.trim()).filter(Boolean)), added = text.split("\n").map(x => x.trim()).filter(x => x && !was.has(x));
+        (old.edits ||= []).unshift({ ts: now(), added: added.slice(0, 200), removed: [] }); old.edits = old.edits.slice(0, 10);
+        Object.assign(old, { hash, text, size: text.length, upd: now() });
+        if (added.length > 5) addAlert("patch-upd", e.id + hash, `✏️ Перевод патч-ноута ${e.ver} дополнен: +${added.length} строк`, 9999, { url: e.url });
+        if (e.analyze && S.patch.an[e.id] && S.sample && added.length > 5) S.patchQueue = [...new Set([...(S.patchQueue || []), e.id + "#delta"])];
+      }
+    } catch (err) { log(`Патч-ноуты (${e.author}): ${err.message}`); }
+  }
+  return { nNew, nUpd };
+}
 async function collectPatchNotes() {
   const c = S.cfg.patch || {}; if (c.enabled === false) return "выключено";
   const forums = [...PN_FORUMS_DEF];
@@ -4907,9 +4950,10 @@ async function collectPatchNotes() {
       }
     } catch (e) { log(`Патч-ноуты «${t.title}»: ${e.message}`); }
   }
+  const ER = await collectEarlyPatchNotes(false);
   S.patch.ts = now(); await writeJson("patch_notes.json", S.patch);
   pnRunQueue();
-  return `тем: ${Object.keys(S.patch.threads).length}, новых ${nNew}, обновлено ${nUpd}${first ? " (первое заполнение — без уведомлений)" : ""}`;
+  return `тем: ${Object.keys(S.patch.threads).length}, новых ${nNew + ER.nNew}, обновлено ${nUpd + ER.nUpd}${ER.nNew ? ` (из них неофициальных переводов: ${ER.nNew})` : ""}${first ? " (первое заполнение — без уведомлений)" : ""}`;
 }
 // ---------- разбор ИИ: части патч-ноута → важные изменения → сводка ----------
 const PN_AREAS = { meta: "Мета и билды", class: "Классы и восхождения", skill: "Умения и поддержки", unique: "Уникальные предметы", item: "Базы и моды предметов", craft: "Крафт и валюта",
@@ -4995,7 +5039,7 @@ function pnHeuristic(text) {
 const PNV = { open: null, area: "", q: "", full: false };
 function patchView() {
   const ths = Object.values(S.patch.threads || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
-  const hot = now() < PN_HOT[1] && !ths.some(t => /1\.0|full release/i.test(t.title));
+  const hot = now() < PN_HOT[1] && !ths.some(t => !t.unofficial && /1\.0|full release/i.test(t.title));
   const head = `<div class="card" style="margin-bottom:12px"><h3>Патч-ноуты GGG</h3>
     <p class="muted sm">Официальные патч-ноуты и анонсы с форума pathofexile.com: радар проверяет их каждые ${pnEvery()} мин, ловит новые темы и правки (GGG часто дописывает изменения в последний момент) и присылает уведомление.
     ${ai ? "Новый патч-ноут сразу разбирается: ИИ выделяет самые важные изменения для билдов, крафта, механик, рынка и фарма." : "Важные строки выделяются по ключевым словам; подробный разбор делает версия радара в Claude — его можно получить от друга через «Обмен»."}
