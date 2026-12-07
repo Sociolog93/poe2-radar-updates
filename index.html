@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.43.1";
+const APP_VERSION = "2.43.2";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -5161,6 +5161,7 @@ function niFix(d) { // чистка старых записей и вспомо�
 }
 // русские строки для показа: официальный перевод poe2db → официальный текст мода из словаря GGG → перевод ИИ
 function niRu(d) {
+  if (d.ru && !niIsRu(d.ru)) d.ru = null;
   if (d.ru) return { name: d.ru.name, type: d.ru.type, mods: d.mods.map((m, i) => d.ru.mods[i] ? { t: d.ru.mods[i], src: "poe2db" } : null), nameSrc: "poe2db" };
   const A = d.ruAi || {}, mods = d.mods.map((m, i) => { const g = ruModLine(m); if (g && g !== m && /[А-Яа-яЁё]/.test(g)) return { t: g, src: "ggg" }; return A.mods?.[i] ? { t: A.mods[i], src: "ai" } : null; });
   const ty = d.type && ruName(d.type);
@@ -6720,7 +6721,7 @@ function renderStat() {
   const bad = Object.entries(S.jobs).filter(([, j]) => j.ok === false).map(([n]) => n);
   const busy = Object.entries(S.jobs).find(([, j]) => j.running);
   $("#stat").innerHTML = (busy ? `сейчас: ${esc(busy[0])}…<br>` : "") + Object.entries(counts).map(([k, n]) => `${esc(k)}: ${n}`).join(" · ") +
-    ` · цен: ${Object.keys(S.prices.items).length}` + (watchOn() ? ` · <b>🔥 режим патча</b>` : "") + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
+    ` · цен: ${Object.keys(S.prices.items).length}` + (watchOn() ? ` · <b>🔥 режим патча</b>` : "") + ` · v${APP_VERSION}` + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
 }
 
 $("#tabs").addEventListener("click", e => {
@@ -7245,6 +7246,7 @@ async function start() {
   S.craftKb = await readJson("craft_kb.json", { pages: {}, videos: {}, tg: {}, ts: 0 }); S.craftKb.pages ||= {}; S.craftKb.videos ||= {}; S.craftKb.tg ||= {}; S.craftKb.notes ||= {}; await kbLoadNotes().catch(() => {});
   S.baseCat = await readJson("base_catalog.json", { ts: 0, cls: {} }); S.baseCat.cls ||= {};
   S.newItems = await readJson("new_items.json", null) || { ts: 0, list: {}, pages: {}, bases: {} };
+  for (const x of Object.values(S.newItems.list || {})) if (x.data) niFix(x.data); // английский текст с «русской» страницы poe2db не считаем переводом
   S.vt = await readJson("vaal_tools.json", null) || { items: {}, pages: {}, reviews: [], ts: 0 };
   S.craftQa = await readJson("craft_qa.json", []); if (!Array.isArray(S.craftQa)) S.craftQa = [];
   S.guideExtra = await readJson("guide-extra.json", {});
