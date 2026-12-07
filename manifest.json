@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.39.0",
+  "version": "2.40.0",
   "date": "2026-12-07",
-  "notes": "Патч-ноут 1.0: радар сам подтягивает ранние переводы китайской версии (poe2db — английский, Unstoppable — русский) и разбирает их до выхода патч-ноута GGG",
-  "sha256": "26f20ccf2544f8fdf14c421e889701fe3a9af98fa6b678f0b1891ff81f46301a",
+  "notes": "Патч-ноуты: поделиться разбором (другу, скопировать, файл .md), готовый разбор уходит другу сам. Дерево: радар следит и за poe2db — дерево 1.0 появится там раньше выгрузки GGG",
+  "sha256": "d58d12c6a51d2357031fdc1f925205b696222160c1b231d3f3333ee6afcddd49",
   "file": "index.html"
  },
- "signature": "6c1d5fac8220bae71f7d4a89ca28e42707875942c02b3c94e542b0a03a4dd6114da8bc37ab2487dcd748f681f77cb58422062d24eb286a8e253440cd71397cee",
+ "signature": "f2c683427abdf73cff5fd6edc33b2b03231db0ae855cbe780950a5080b33782c46dd286ac99ae2443fad5db2327ef0c21aea8b9bf135b113bc5ba45397244ae4",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
