@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.44.0";
+const APP_VERSION = "2.44.2";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -1206,8 +1206,17 @@ function guideTextBody(id) {
   sec("Защита", d.defense); sec("Карты", d.mapping); sec("Боссы", d.bossing); lst("Чего нет в материале", d.gaps);
   return out.filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
 }
-async function openGuide(id, redo) {
-  if (S.guides[id] && !redo) return modal(guideHtml(id), true);
+const GB_BUSY = {}; // какие гайды сейчас готовятся — повторное нажатие показывает то же окно, а не запускает второй разбор
+async function openGuide(id, redo, btn) {
+  try { if (S.guides[id] && !redo) return modal(guideHtml(id), true); }
+  catch (e) { log("Гайд: " + e.message); if (!S.sample) return modal(`<h3>Не получилось открыть гайд</h3><p>${esc(e.message)}</p>`, true); redo = true; } // сломанная запись — пересоздаём
+  if (!S.sample) return modal(`<h3>Гайд делает ИИ</h3><p>Разбор и сводные гайды готовит Claude — это работает в версии радара в приложении Claude. Готовые гайды приходят сюда через обмен с другом.</p>`, true);
+  if (btn) { btn.disabled = true; btn.textContent = "Готовлю…"; }
+  if (GB_BUSY[id]) return modal(`<h3>Гайд уже готовится</h3><p class="muted">Начали ${Math.round((Date.now() - GB_BUSY[id]) / 1000)} с назад. Окно с гайдом откроется само, когда он будет готов.</p>`);
+  GB_BUSY[id] = Date.now();
+  try { await openGuideInner(id, redo); } finally { delete GB_BUSY[id]; }
+}
+async function openGuideInner(id, redo) {
   const isCombo = id.startsWith("combo:");
   modal(`<h3>${isCombo ? "Готовлю сводный гайд…" : "Готовлю разбор…"}</h3><p class="muted">${isCombo ? `Собираю материалы из ${L((COMBO_DEFS[id] || S.guides[id] || {}).ids || S.guides[id]?.videoIds).length} видео: описания, субтитры, сборки PoB и письменные гайды по ссылкам. Затем Claude сводит их в один гайд на русском. Это может занять 1–3 минуты.` : "Собираю описание, субтитры, сборку Path of Building и гайды по ссылкам, затем Claude пишет гайд на русском. Обычно это 20–60 секунд."}</p>`, true);
   try { await buildGuide(id); modal(guideHtml(id), true); if (tab === "guides") render(); }
@@ -1217,7 +1226,7 @@ function comboBtn(topic, key, ids) {
   if (L(ids).length < 2) return "";
   const id = comboId(topic, key); COMBO_DEFS[id] = { topic, key, ids };
   if (!S.sample && !S.guides[id]) return "";
-  return `<div class="row"><button class="btn ${S.guides[id] ? "" : "pri"}" data-guide="${esc(id)}">${S.guides[id] ? "Сводный гайд ✓" : `Сводный гайд по ${Math.min(ids.length, 6)} видео`}</button>${S.guides[id] ? `${S.sample ? `<button class="gbtn" data-regen="${esc(id)}">обновить</button>` : ""}` : ""}</div>`;
+  return `<div class="row"><button class="btn ${S.guides[id] ? "" : "pri"}" data-guide="${esc(id)}">${GB_BUSY[id] ? "Готовлю… (окно откроется само)" : S.guides[id] ? "Сводный гайд ✓" : `Сводный гайд по ${Math.min(ids.length, 6)} видео`}</button>${S.guides[id] ? `${S.sample ? `<button class="gbtn" data-regen="${esc(id)}">обновить</button>` : ""}` : ""}</div>`;
 }
 const gBtn = id => id && S.videos[id] && S.videos[id].topic !== "other" && (S.sample || S.guides[id]) ? `<button class="gbtn" data-guide="${esc(id)}">${S.guides[id] ? "Гайд ✓" : "Разбор"}</button>` : "";
 
@@ -6500,6 +6509,26 @@ function campMiniBlock() {
   return `<div class="sm" style="margin-bottom:6px;border-bottom:1px solid var(--line);padding-bottom:4px"><b>📍 ${esc(z.ru)}</b> <span class="muted">${esc(z.act.name)}</span>
     ${left.map(s => campStepHtml(s, false, true)).join("") || '<div class="muted">Здесь всё сделано.</div>'}${c.notes?.[z.key] ? `<div>📝 ${esc(c.notes[z.key])}</div>` : ""}${(VIEWER ? L(S.campNowTips) : campTipsFor(z.key).slice(0, 3).map(x => x.tip)).map(t => `<div class="muted">💡 ${esc(t)}</div>`).join("")}${next ? `<div class="muted">Дальше по акту: ${esc(next.ru)}</div>` : ""}</div>`;
 }
+// читаем настройки лутфильтра с экрана в S.cfg (и по кнопке «Собрать», и сразу при любом изменении — иначе фоновая перерисовка сбрасывает отметки)
+function lfReadForm() {
+  if (!$("#lf-on")) return false;
+    const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
+    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "" });
+    Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
+      minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
+      name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
+      builds: [...document.querySelectorAll("[data-lfb]")].filter(x => x.checked).map(x => x.dataset.lfb),
+      guides: [...document.querySelectorAll("[data-lfg]")].filter(x => x.checked).map(x => x.dataset.lfg) });
+    for (const k of ["s", "a", "b", "c", "d"]) c.thresholds[k] = num0("#lf-" + k, c.thresholds[k]);
+  return true;
+}
+let lfSaveT = 0;
+const lfLive = e => {
+  if (!e.target?.matches?.("[data-lfb], [data-lfg], input[id^=\"lf-\"], select[id^=\"lf-\"]")) return;
+  if (!lfReadForm()) return;
+  clearTimeout(lfSaveT); lfSaveT = setTimeout(() => writeJson("config.json", S.cfg).catch(err => log("Лутфильтр: " + err.message)), 400);
+};
+$("#main").addEventListener("change", lfLive); $("#main").addEventListener("input", lfLive);
 $("#main").addEventListener("change", async e => {
   const id = e.target.id;
   if (id === "mk-base") { (MK.bsel ||= {})[MK.cls + ":" + MK.rar] = e.target.value; render(); return; }
@@ -6913,9 +6942,9 @@ $("#main").addEventListener("click", async e => {
     return modal(`<div class="row">${iconImg(x.icon, 48)}<h3 style="margin:0">${esc(x.name)}</h3></div><p class="muted">${esc(catRu(x.cat))} · ${esc(+(+x.value).toPrecision(4))} ${esc(x.unit)} · 24ч ${pct(x.ch24)} · 7д ${pct(x.ch7)}</p>` + spark(own)); }
   if (tr && !e.target.closest("a")) { const [label, r] = LISTS.trade[+tr.dataset.trade]; return modal(`<h3>${esc(label)}: минимальная цена</h3>` + spark(r.hist)); }
   const rg = e.target.closest("[data-regen]");
-  if (rg) return openGuide(rg.dataset.regen, true);
+  if (rg) return openGuide(rg.dataset.regen, true, rg);
   const gb = e.target.closest("[data-guide]");
-  if (gb) return openGuide(gb.dataset.guide);
+  if (gb) return openGuide(gb.dataset.guide, false, gb);
   const sb = e.target.closest("[data-sort]");
   if (sb) { const k = sb.dataset.sort; if (PF.key === k) PF.dir = PF.dir === "desc" ? "asc" : "desc"; else { PF.key = k; PF.dir = k === "name" ? "asc" : "desc"; } PF.limit = 150; return render(); }
   const mkgo = e.target.closest("[data-mkgo]");
@@ -7042,14 +7071,7 @@ $("#main").addEventListener("click", async e => {
   else if (act === "perm-manage") { await S.desktop.permissions.manage().catch(() => {}); S.perm = await S.desktop.permissions.state(); render(); }
   else if (act === "open-dir") S.desktop.shell.openPath(S.dir).catch(err => log(err.message));
   else if (act === "lf-build" || act === "lf-ns") {
-    const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
-    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "" });
-    Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
-      minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
-      name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
-      builds: [...document.querySelectorAll("[data-lfb]")].filter(x => x.checked).map(x => x.dataset.lfb),
-      guides: [...document.querySelectorAll("[data-lfg]")].filter(x => x.checked).map(x => x.dataset.lfg) });
-    for (const k of ["s", "a", "b", "c", "d"]) c.thresholds[k] = num0("#lf-" + k, c.thresholds[k]);
+    lfReadForm(); const c = S.cfg.lootfilter;
     S.lootDir = undefined;
     await writeJson("config.json", S.cfg);
     const msg = $("#lf-msg"); if (msg) msg.textContent = act === "lf-ns" ? "Скачиваю NeverSink…" : "Собираю фильтр…";
