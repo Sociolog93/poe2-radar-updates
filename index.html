@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.44.2";
+const APP_VERSION = "2.45.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -461,7 +461,7 @@ async function collectYouTube() {
   // запросы про фарм и крафт идут реже (по умолчанию раз в 6 часов), чтобы уложиться в бесплатную квоту YouTube
   const topicRun = Date.now() >= (S.topicDue.youtube || 0);
   const plan = [...c.queries.map(q => [q, "build"]), ...(topicRun ? [...(c.farmQueries || []).map(q => [q, "farm"]), ...(c.craftQueries || []).map(q => [q, "craft"])] : [])];
-  if (topicRun) S.topicDue.youtube = Date.now() + (c.topicEveryMin || 360) * 60000;
+  if (topicRun) S.topicDue.youtube = Date.now() + ytTopicEvery() * 60000;
   for (const [q, hint] of plan) {
     try {
       const r = await http(API + "search?" + new URLSearchParams({ part: "snippet", q, type: "video", order: "date", maxResults: 50, publishedAfter: after, key: c.apiKey }), { minGap: 0.3 });
@@ -528,7 +528,7 @@ async function collectBilibili() {
   }
   let n = 0;
   const topicRun = Date.now() >= (S.topicDue.bilibili || 0);
-  if (topicRun) S.topicDue.bilibili = Date.now() + (S.cfg.youtube.topicEveryMin || 360) * 60000;
+  if (topicRun) S.topicDue.bilibili = Date.now() + Math.min(ytTopicEvery(), 240) * 60000;
   const plan = [...c.queries.map(q => [q, "build"]), ...(topicRun ? [...(c.farmQueries || []).map(q => [q, "farm"]), ...(c.craftQueries || []).map(q => [q, "craft"])] : [])];
   if (Date.now() >= (S.topicDue.bilicamp || 0)) { S.topicDue.bilicamp = Date.now() + (S.cfg.youtube.campEveryHours || 24) * 3600e3; for (const q of c.campQueries || []) plan.push([q, "camp"]); }
   for (const [q, hint] of plan) {
@@ -578,7 +578,7 @@ function bindLeagueData(id) {
   S.trade = S.tradeAll[id] ||= {};
 }
 async function loadLeagues(force) {
-  if (!force && S.leagueList?.length && now() - S.leagueListTs < 3600) return S.leagueList;
+  if (!force && S.leagueList?.length && now() - S.leagueListTs < (watchOn() ? 600 : 3600)) return S.leagueList; // в режиме патча новую лигу ловим за 10 минут
   const r = await http(NINJA + "leagues");
   const list = (Array.isArray(r) ? r : (r.leagues || r.items || [])).map(l => ({ id: l.id || l.name, name: l.name || l.id })).filter(l => l.id);
   if (!list.length) throw new Error("poe.ninja: список лиг пуст");
@@ -604,7 +604,14 @@ async function loadLeagues(force) {
 }
 async function league() {
   if (S.cfg.league && S.cfg.league !== "auto") { S.leagueId = S.cfg.league; }
-  else { const list = await loadLeagues(); S.leagueId = list[0].id; }
+  else { const list = await loadLeagues(), prev = S.leagueId, id = list[0].id; S.leagueId = id;
+    // poe.ninja открыл новую лигу — радар сам переходит на неё (выбор «Текущая лига»)
+    if (prev && prev !== id && S.cfg.lastAutoLeague !== id) { S.cfg.lastAutoLeague = id;
+      if (!isPermanent(id) && !lpCfg().t0 && now() > LP_FROM) lpCfg().t0 = now(); // старт лиги 1.0 — отсюда считаются фазы плана
+      writeJson("config.json", S.cfg).catch(() => {});
+      const msg = `🏁 poe.ninja открыл лигу «${list[0].name}» — радар переключился на неё. Первые часы цен мало и они скачут; изменения за 24 часа появятся через сутки.`;
+      addAlert("league", "lg" + id, msg, 9999, { url: "https://poe.ninja/poe2/economy" }); notify(msg, { group: true }).catch(() => {});
+      for (const k of ["poe.ninja цены", "Вотчлист"]) due[k] = 0; } }
   if (S.cfg.league !== "auto") loadLeagues().catch(() => {});
   if (S.prices !== S.pricesAll[S.leagueId]) bindLeagueData(S.leagueId);
   return S.leagueId;
@@ -2014,7 +2021,7 @@ async function collectMarket() {
   if (S.cfg.pc?.on && S.pcLastUse && now() - S.pcLastUse < 900) { log("Рынок: пауза — идёт прайс-чек, лимит торгового сайта отдан ему"); return; }
   const m = S.cfg.market; if (!m.enabled) return "выключено";
   const lg = await league(); S.market.v = 2; const M = S.market[lg] ||= {};
-  const per = marketStale() > (m.classesPerRun || 3) ? Math.max(3, m.classesPerRun || 3) : (m.classesPerRun || 3); // догоняем после простоя
+  const per = Math.max(lp()?.mk || 0, marketStale() > (m.classesPerRun || 3) ? Math.max(3, m.classesPerRun || 3) : (m.classesPerRun || 3)); // догоняем после простоя; в эндгейм лиги — больше классов за проход
   const order = [...m.classes].filter(c => !MK.busy.has(c)).sort((a, b) => (M[a]?.ts || 0) - (M[b]?.ts || 0)).slice(0, per);
   let done = 0;
   for (const cls of order) {
@@ -2684,6 +2691,10 @@ $("#main").addEventListener("click", async e => {
     return render(); }
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
+  if (a === "lp") { e.preventDefault(); const c = lpCfg(), v = e.target.dataset.v;
+    if (v === "ag") c.autoGuides = c.autoGuides === false; else if (v === "off") c.off = true; else if (v === "on") c.off = false; else if (v === "t0") { c.t0 = now(); watchResched(); }
+    await writeJson("config.json", S.cfg); for (const n of ["YouTube", "Bilibili", "Reddit", "poe.ninja цены", "Рынок редких", "Автогайды"]) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000);
+    render(); return; }
   if (a === "watch") { e.preventDefault(); const w = watchCfg(), v = e.target.dataset.v;
     if (v === "now") { for (const n of WATCH_JOBS) due[n] = 0; wtick(); }
     else { if (v === "off") w.off = true; else if (v === "on") { w.off = false; w.until = Math.max(w.until || WATCH_DEF_UNTIL, now() + 3 * 86400); } else if (v === "ext") { w.off = false; w.until = Math.max(watchUntil(), now()) + 2 * 86400; }
@@ -4872,11 +4883,27 @@ window.__radarTools = { pcParse, pcCheck, wayRegex, ecoRows, chg24, statRegex, m
 // Патч-ноуты сразу попадают в базу крафта как самый свежий официальный источник — по правилу «новое заменяет старое».
 S.patch ||= { threads: {}, an: {}, ts: 0 };
 const PN_FORUMS_DEF = [["2212", "Patch Notes"], ["2211", "Announcements"]];
+// ---------- План на лигу 1.0: до старта — гайды и сбор информации, со старта две недели — мета, крафт, фарм, рынок ----------
+// Точное время старта GGG не объявляли (ранний доступ заканчивается 11 дек в 13:00 PT). Старт = момент, когда poe.ninja открыл новую лигу;
+// пока его нет — запасное время ниже.
+const LP_FALLBACK_T0 = Date.parse("2026-12-11T21:00:00Z") / 1000, LP_DAYS = 14, LP_FROM = Date.parse("2026-12-01T00:00:00Z") / 1000;
+const lpCfg = () => S.cfg.leaguePlan ||= {};
+const lpT0 = () => lpCfg().t0 || LP_FALLBACK_T0;
+function lpPhase() { const c = lpCfg(), t = now(), t0 = lpT0(); if (c.off || t < LP_FROM) return null; if (t < t0) return "pre"; if (t < t0 + 36 * 3600) return "start"; if (t < t0 + LP_DAYS * 86400) return "end"; return null; }
+// интервалы в минутах. YouTube считаем по квоте ключа (10 000 единиц в сутки, поиск = 100): сборы билдов 7 запросов, фарм+крафт 9.
+const LP = {
+  pre:   { name: "до старта: гайды и сбор информации", yt: 150, topic: 720, bili: 60, reddit: 20, ninja: 0, mk: 0, guides: { n: 8, farm: 0, craft: 2, perRun: 2, refreshH: 12 } },
+  start: { name: "старт: кампания, первые билды", yt: 240, topic: 360, bili: 60, reddit: 15, ninja: 15, mk: 0, guides: { n: 6, farm: 2, craft: 2, perRun: 1, refreshH: 12 } },
+  end:   { name: "эндгейм: рынок, крафт, фарм", yt: 360, topic: 240, bili: 60, reddit: 20, ninja: 15, mk: 3, guides: { n: 5, farm: 3, craft: 3, perRun: 1, refreshH: 24 } } };
+const lp = () => LP[lpPhase()] || null;
+const ytTopicEvery = () => lp()?.topic || S.cfg.youtube.topicEveryMin || 360;
+const lpDay = () => { const d = now() - lpT0(); return d < 0 ? 0 : Math.floor(d / 86400) + 1; };
+
 // ---------- Режим патча: частые проверки в дни патч-ноута 1.0 и старта лиги ----------
 const WATCH_DEF_UNTIL = Date.parse("2026-12-14T22:00:00Z") / 1000; // до 15 декабря 00:00 по Киеву (старт лиги — 11 декабря)
 const WATCH_MIN = { patch: 5, tree: 10, vt: 10, ni: 15, reddit: 20, news: 60, share: 10 };
 const watchCfg = () => S.cfg.watch ||= {};
-const watchUntil = () => { const w = watchCfg(); return w.off ? 0 : (w.until || WATCH_DEF_UNTIL); };
+const watchUntil = () => { const w = watchCfg(); return w.off ? 0 : Math.max(w.until || WATCH_DEF_UNTIL, lpCfg().off ? 0 : lpT0() + LP_DAYS * 86400); }; // патч-ноуты и дерево — все две недели лиги (хотфиксы)
 const watchOn = () => now() < watchUntil();
 const watchLeft = () => { const d = watchUntil() - now(); return d <= 0 ? "" : d >= 86400 ? `${Math.floor(d / 86400)} д ${Math.floor(d % 86400 / 3600)} ч` : `${Math.floor(d / 3600)} ч ${Math.floor(d % 3600 / 60)} мин`; };
 const PN_HOT = [Date.parse("2026-12-06T00:00:00Z") / 1000, Date.parse("2026-12-14T00:00:00Z") / 1000]; // ожидание 1.0: патч-ноут обещан ~7 декабря (PST)
@@ -5443,7 +5470,7 @@ function patchView() {
     Патч-ноуты сразу попадают в базу Крафт-помощника как самый свежий официальный источник.</p>
     ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём официальный патч-ноут 1.0 от GGG (обещан на 7 декабря по тихоокеанскому времени, это ночь на 8-е по Киеву). Радар проверяет форум каждые ${pnEvery()} мин.</p>` : ""}
     <p class="muted sm">Проверено: ${S.patch.ts ? ago(S.patch.ts) + " назад" : "ещё не было"} · <a href="#" data-act="pn-now">проверить сейчас</a>${pnBusy ? ` · <b>Разбираю «${esc(pnBusy.title)}»: ${esc(pnBusy.step)} · ${Math.round((Date.now() - pnBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
-  if (!ths.length) return watchHtml() + head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
+  if (!ths.length) return leaguePlanHtml() + watchHtml() + head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
   const cur = S.patch.threads[PNV.open] || ths[0];
   const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, 20).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}</div>`;
   const A = S.patch.an[cur.id], s = A?.summary || {}, L2 = x => Array.isArray(x) ? x : [], it = n => A?.items?.[(+n || 0) - 1];
@@ -5486,7 +5513,7 @@ function patchView() {
       .filter(([k]) => H[k]?.length).map(([k, v]) => `<details ${k === "craft" ? "open" : ""}><summary class="sm"><b>${v}</b> (${H[k].length})</summary>${H[k].slice(0, 150).map(l => `<div class="sm">• ${esc(l)}</div>`).join("")}</details>`).join("")}` : "";
   }
   body += `<details style="margin-top:10px" ${PNV.full ? "open" : ""}><summary class="sm"><b>Полный текст</b></summary><pre class="sm" style="white-space:pre-wrap;max-height:600px;overflow:auto">${esc(cur.text)}</pre></details></div>`;
-  return watchHtml() + head + newItemsHtml() + vtCardHtml() + list + body;
+  return leaguePlanHtml() + watchHtml() + head + newItemsHtml() + vtCardHtml() + list + body;
 }
 // ---------------- Пассивное дерево: официальная выгрузка GGG (github.com/grindinggear/poe2-skilltree-export) ----------------
 // Радар следит за репозиторием: новый коммит или релиз → скачивает data.json, сжимает до нужного (название, свойства, тип узла, возвышение),
@@ -5970,15 +5997,15 @@ function treeMount() {
   else { if (!TI.el.contains(document.activeElement)) tiControls(); tiResize(); }
 }
 const JOBS = [
-  ["poe.ninja цены", collectNinja, () => Math.max(15, S.cfg.ninja.everyMin)],
+  ["poe.ninja цены", collectNinja, () => lp()?.ninja ? Math.min(lp().ninja, Math.max(15, S.cfg.ninja.everyMin)) : Math.max(15, S.cfg.ninja.everyMin)],
   ["Вотчлист", collectTrade, () => S.cfg.trade.everyMin],
-  ["YouTube", collectYouTube, () => S.cfg.youtube.everyMin],
-  ["Bilibili", collectBilibili, () => S.cfg.bilibili.everyMin],
-  ["Reddit", collectReddit, () => watchOn() ? Math.min(WATCH_MIN.reddit, S.cfg.reddit.everyMin) : S.cfg.reddit.everyMin],
+  ["YouTube", collectYouTube, () => lp()?.yt || S.cfg.youtube.everyMin],
+  ["Bilibili", collectBilibili, () => lp() ? Math.min(lp().bili, S.cfg.bilibili.everyMin) : S.cfg.bilibili.everyMin],
+  ["Reddit", collectReddit, () => Math.min(lp()?.reddit || 999, watchOn() ? WATCH_MIN.reddit : 999, S.cfg.reddit.everyMin)],
   ["Сливы 1.0", collectNews, () => watchOn() ? Math.min(WATCH_MIN.news, S.cfg.news.everyMin) : S.cfg.news.everyMin],
   ["Патч-ноуты GGG", collectPatchNotes, pnEvery],
   ["Пассивное дерево", () => collectTree(), treeEvery],
-  ["Рынок редких", collectMarket, () => marketStale() > (S.cfg.market.classesPerRun || 3) ? Math.min(10, S.cfg.market.everyMin) : S.cfg.market.everyMin],
+  ["Рынок редких", collectMarket, () => marketStale() > (S.cfg.market.classesPerRun || 3) || lp()?.mk ? Math.min(10, S.cfg.market.everyMin) : S.cfg.market.everyMin],
   ["Анализ", analyze, () => S.cfg.ai.everyMin],
   ["Сигналы", runSignals, () => 10],
   ["База крафта", collectCraftKb, () => 60],
@@ -5986,7 +6013,8 @@ const JOBS = [
   ["Лутфильтр", lootJob, () => S.cfg.lootfilter.everyMin],
   ["Автообмен", autoShareJob, () => watchOn() ? WATCH_MIN.share : 30],
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
-  ["vaal.tools", () => collectVaalTools(), vtEvery]];
+  ["vaal.tools", () => collectVaalTools(), vtEvery],
+  ["Автогайды", autoGuidesJob, () => 60]];
 const due = {};
 async function runJob(name, fn) {
   const st = S.jobs[name] ||= {};
@@ -6186,12 +6214,45 @@ function pickupHints() {
     out.push({ cls, mods: A.mods.slice(0, 3), base: A.bases.find(b => b.pe > b.pc) || A.bases[0], med: A.medE }); }
   return out;
 }
+// Автогайды: радар сам делает сводные гайды по самым популярным билдам (до старта) и по фарму и крафту (в эндгейме).
+// Не больше 1–2 за час, обновляет гайд, если по теме вышло 2+ новых видео.
+async function autoGuidesJob() {
+  const P = lp(), G = P?.guides; if (!G || lpCfg().autoGuides === false) return "выкл";
+  if (!S.sample) return "нужен ИИ (версия в приложении Claude)";
+  const cand = [...archetypes().filter(a => L(a.ids).length >= 3).slice(0, G.n).map(a => ["build", a.archetype, a.ids, a.score]),
+    ...(G.farm ? topicGroups("farm").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.farm).map(g => ["farm", g.key, g.ids, g.score]) : []),
+    ...(G.craft ? topicGroups("craft").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.craft).map(g => ["craft", g.key, g.ids, g.score]) : [])];
+  const todo = cand.filter(([t, k, ids]) => { const id = comboId(t, k), g = S.guides[id]; if (GB_BUSY[id]) return false; if (!g) return true;
+    const fresh = L(ids).filter(x => !L(g.videoIds).includes(x)).length; return !g.imported && fresh >= 2 && now() - (g.ts || 0) > G.refreshH * 3600; });
+  const done = [];
+  for (const [t, k, ids] of todo.slice(0, G.perRun)) { const id = comboId(t, k), upd = !!S.guides[id]; COMBO_DEFS[id] = { topic: t, key: k, ids }; GB_BUSY[id] = Date.now();
+    try { await buildGuide(id); done.push(k); const msg = `📘 ${upd ? "Обновил" : "Новый"} сводный гайд: ${k} (${t === "build" ? "билд" : t === "farm" ? "фарм" : "крафт"})`;
+      addAlert("guide", id + ":" + now(), msg, 9999, {}); }
+    catch (e) { log(`Автогайды: ${k} — ${e.message}`); } finally { delete GB_BUSY[id]; } }
+  (lpCfg().log ||= []).unshift(...done.map(k => ({ ts: now(), k }))); lpCfg().log = lpCfg().log.slice(0, 40);
+  return `${P.name}: в очереди ${todo.length}, готово ${done.length}${done.length ? " — " + done.join(", ") : ""}`;
+}
+function leaguePlanHtml() {
+  const ph = lpPhase(), c = lpCfg();
+  if (!ph) return c.off ? `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">План на лигу выключен. <a href="#" data-act="lp" data-v="on">включить</a></div>` : "";
+  const t0 = lpT0(), d = t0 - now(), fmt = x => new Date(x * 1000).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  const step = (k, t) => `<li${k === ph ? ' style="font-weight:bold"' : ' class="muted"'}>${k === ph ? "▶ " : ""}${t}</li>`;
+  const J = n => S.jobs[n] || {}, last = n => J(n).ts ? ago(J(n).ts) + " назад" : "—";
+  return `<div class="card" style="margin-bottom:12px;border-left:3px solid var(--brass)"><h3>🗺️ План на лигу 1.0 — ${ph === "pre" ? `старт ${c.t0 ? "был" : "ожидается"} ${fmt(t0)}${c.t0 ? "" : " (точное время GGG не объявили — радар поймёт старт сам, когда poe.ninja откроет лигу)"}${d > 0 ? `, через ${Math.floor(d / 3600)} ч` : ""}` : `день ${lpDay()} из ${LP_DAYS}`}</h3>
+    <ol class="sm" style="margin:4px 0 8px 18px">
+      ${step("pre", "До старта — гайды и сбор информации: видео о билдах каждые 2,5 ч, Bilibili каждый час, Reddit 20 мин; радар сам делает сводные гайды по топ-8 билдам и обновляет их, когда выходят новые видео — чтобы выбрать, на чём ехать.")}
+      ${step("start", "Первые 36 часов — кампания: какие билды реально играют, цены poe.ninja каждые 15 мин, Reddit 15 мин, сводные гайды по топ-6 билдам, первые гайды по фарму и крафту.")}
+      ${step("end", "Эндгейм, до 14-го дня — рынок и статистика: цены каждые 15 мин, рынок редких по 3 класса каждые 10 мин (что ценится: моды и базы), фарм и крафт — видео каждые 4 ч и сводные гайды по топ-3, сигналы метовых крафтов.")}
+    </ol>
+    <p class="muted sm">Все две недели — патч-ноуты и хотфиксы, дерево, vaal.tools и новинки poe2db проверяются по режиму патча (каждые 5–15 мин). Автогайды: ${c.autoGuides === false ? "выключены" : S.sample ? `включены, последний проход ${last("Автогайды")}${c.log?.length ? ` · сделано: ${c.log.slice(0, 5).map(x => esc(x.k)).join(", ")}` : ""}` : "нужен ИИ — работают в версии в приложении Claude"}.</p>
+    <p class="sm"><a href="#" data-act="lp" data-v="ag">${c.autoGuides === false ? "включить" : "выключить"} автогайды</a> · <a href="#" data-act="lp" data-v="t0">старт лиги — сейчас</a> · <a href="#" data-act="lp" data-v="off">выключить план</a></p></div>`;
+}
 function leagueStartView() {
   const I = leagueStartInfo();
   const head = `<div class="card lbar">${I.base ? `Лига <b>${esc(I.base)}</b>${I.day ? ` · день ${I.day}${I.active ? " — режим старта лиги активен (первые 14 дней)" : ""}` : ""}` : "Выберите лигу в шапке"}
     ${I.base ? `<label class="chk">Старт лиги: <input type="date" id="ls-start" value="${esc(S.cfg.leagueMeta?.[I.base]?.start || "")}"></label><button class="btn" data-act="ls-save">Сохранить</button>` : ""}</div>`;
   const archs = archetypes().slice(0, 6), dsc = dontSellCheap(), up = priceRows().filter(x => x.ch24 != null && (x.listings || 0) >= 10).sort((a, b) => b.ch24 - a.ch24).slice(0, 10), hints = pickupHints(), crafts = topicGroups("craft").filter(g => g.key !== "Разное").slice(0, 4);
-  return head + `<div class="split"><div class="card"><h3>Набирают популярность</h3>
+  return leaguePlanHtml() + head + `<div class="split"><div class="card"><h3>Набирают популярность</h3>
       ${archs.length ? `<ul class="v">${archs.map(a => `<li><b>${esc(a.archetype)}</b> ${a.trending ? '<span class="tag tr">растёт</span>' : ""}${a.isNew ? '<span class="tag new">новый</span>' : ""}
         <span class="muted">· ${a.n24} видео за 24ч · авторов ${a.nChannels}</span>${comboBtn("build", a.archetype, a.ids)}</li>`).join("")}</ul>` : '<p class="muted">Видео о билдах ещё не собраны.</p>'}</div>
     <div class="card"><h3>Признаки метовых крафтов</h3>${metaCraftHtml(4)}</div></div>
@@ -6214,7 +6275,7 @@ function topicView(topic) {
   const metaBlock = topic === "craft" ? `<div class="card" style="margin-bottom:12px"><h3>Признаки метовых крафтов</h3>${metaCraftHtml(6)}
     <p class="muted sm">Материал резко дорожает, и одновременно выходят видео или посты про крафт с ним, или растёт цена редких вещей класса (вкладка «Рынок»). Сигнал приходит уведомлением${S.cfg.notify.telegramGroup ? " и в Telegram-группу" : ""}.</p></div>` : "";
   const intro = `<p class="muted">${isF ? "Стратегии фарма" : "Методы крафта"} из видео YouTube, Bilibili и Reddit за 14 дней, сгруппированные по ${isF ? "механикам" : "методам"}.
-    Запросы про ${isF ? "фарм" : "крафт"} идут раз в ${S.cfg.youtube.topicEveryMin || 360} мин (экономия квоты YouTube). Нажмите «Разбор», чтобы получить пошаговый гайд на русском.</p>`;
+    Запросы про ${isF ? "фарм" : "крафт"} идут раз в ${ytTopicEvery()} мин (экономия квоты YouTube). Нажмите «Разбор», чтобы получить пошаговый гайд на русском.</p>`;
   if (!gs.length) return metaBlock + intro + `<div class="empty">Пока пусто. Видео появятся после ближайшего сбора («Настройки» → «Собрать сейчас»).${S.cfg.ai.enabled ? "" : " Для точной группировки включите ИИ-разбор в настройках."}</div>`;
   const max = Math.max(...gs.map(g => g.score)) || 1, q = filter;
   return metaBlock + intro + langBar() + `<input type="search" id="flt" placeholder="Фильтр: механика или метод" value="${esc(filter)}"><div style="height:10px"></div><div class="grid">${gs.filter(g => !q || g.key.toLowerCase().includes(q) || g.top.some(x => x.title.toLowerCase().includes(q))).map(g => `
@@ -6802,7 +6863,7 @@ function renderStat() {
   const bad = Object.entries(S.jobs).filter(([, j]) => j.ok === false).map(([n]) => n);
   const busy = Object.entries(S.jobs).find(([, j]) => j.running);
   $("#stat").innerHTML = (busy ? `сейчас: ${esc(busy[0])}…<br>` : "") + Object.entries(counts).map(([k, n]) => `${esc(k)}: ${n}`).join(" · ") +
-    ` · цен: ${Object.keys(S.prices.items).length}` + (watchOn() ? ` · <b>🔥 режим патча</b>` : "") + ` · v${APP_VERSION}` + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
+    ` · цен: ${Object.keys(S.prices.items).length}` + (lpPhase() ? ` · <b>🗺️ ${lpPhase() === "pre" ? "до старта лиги" : "лига, день " + lpDay()}</b>` : watchOn() ? ` · <b>🔥 режим патча</b>` : "") + ` · v${APP_VERSION}` + (S.leagueId ? ` · лига: ${esc(S.leagueId)}` : "") + (bad.length ? `<br><span class="down">ошибки: ${esc(bad.join(", "))}</span>` : "");
 }
 
 $("#tabs").addEventListener("click", e => {
