@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.43.2";
+const APP_VERSION = "2.44.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -276,7 +276,7 @@ let httpChain = Promise.resolve(), reqN = 0;
 let httpFast = Promise.resolve(), httpPrio = 0;
 // Полоса патч-источников: форум GGG, poe2db, переводы, vaal.tools, выгрузка дерева не ждут рынок и YouTube
 let httpWatch = Promise.resolve();
-const WATCH_URL = /pathofexile\.com\/forum\/|poe2db\.tw|unstoppablepoe\.com|vaal\.tools|grindinggear\/poe2-skilltree/i;
+const WATCH_URL = /pathofexile\.com\/forum\/|pathofexile2\.com\/internal-api\/community|poe2db\.tw|unstoppablepoe\.com|vaal\.tools|grindinggear\/poe2-skilltree/i;
 const hostState = {};
 const cq = s => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 function http(url, opt = {}) {
@@ -2380,8 +2380,8 @@ function kbChunks() {
   for (const [id, v] of Object.entries(S.craftKb.videos || {})) (v.chunks || []).forEach((c, i) => out.push({ src: `видео «${v.title}» (${v.channel || ""}), часть ${i + 1}`, url: v.url, text: c, kind: "video", date: v.published || null }));
   for (const [id, t] of Object.entries(S.craftKb.tg || {})) out.push({ src: `Telegram ${id.split("/")[0]}: пост ${kbDate(t.date)}`, url: t.url, text: t.text, kind: "tg", date: t.date || null });
   // официальные патч-ноуты: патч-ноут 1.0 описывает игру после выхода, поэтому его дата для «свежести» — не раньше 11.12.2026
-  const offBig = Object.values(S.patch?.threads || {}).some(t => !t.unofficial && t.big && /1\.0|full release/i.test(t.title));
-  for (const T of Object.values(S.patch?.threads || {})) { if (T.unofficial && (offBig || T.ru)) continue; // русский перевод — для чтения; в базу идёт английский, пока нет текста GGG
+  const offBig = Object.values(S.patch?.threads || {}).some(t => pnReal(t) && !t.ru && t.big && /1\.0|full release/i.test(t.title));
+  for (const T of Object.values(S.patch?.threads || {})) { if (T.pointer || pnIsPointer(T)) continue; if ((T.unofficial || T.p2) && T.ru && offBig) continue; if (T.unofficial && (offBig || T.ru)) continue; // русский перевод — для чтения; в базу идёт английский, пока нет текста GGG
     const d = /1\.0|full release/i.test(T.title) ? Math.max(T.ts || 0, KB_RELEASE) : T.ts, lab = T.unofficial ? `НЕОФИЦИАЛЬНЫЙ перевод китайского патч-ноута «${T.title}» (названия могут отличаться от патч-ноута GGG)` : `патч-ноут GGG «${T.title}»`;
     for (const s0 of pnSections(T.text)) for (let i = 0; i < s0.text.length; i += 3500) out.push({ src: `${lab} — ${s0.h}`, url: T.url, text: s0.text.slice(i, i + 3500), kind: "patch", date: d || null }); }
   try { out.push(...niKbChunks()); } catch (e) {}
@@ -4945,7 +4945,7 @@ async function collectEarlyPatchNotes(first) {
   const list = [...PN_EARLY_DEF, ...(c.earlyExtra || [])]; let nNew = 0, nUpd = 0;
   for (const e of list) {
     // официальный патч-ноут этой версии уже есть — неофициальный больше не нужен
-    if (Object.values(S.patch.threads).some(t => !t.unofficial && new RegExp("\\b" + e.ver.replace(/\.0$/, "").replace(/\./g, "\\.") + "(\\.0)?\\b").test(t.title) && t.big)) continue;
+    if (Object.values(S.patch.threads).some(t => pnReal(t) && !pnIsPointer(t) && new RegExp("\\b" + e.ver.replace(/\.0$/, "").replace(/\./g, "\\.") + "(\\.0)?\\b").test(t.title) && t.big)) continue;
     try {
       const html = await http(e.url, { text: true, ua: BROWSER_UA, minGap: 2 }), text = pnMainText(html);
       if (text.length < 3000) continue; // страницы ещё нет или заглушка
@@ -4965,6 +4965,53 @@ async function collectEarlyPatchNotes(first) {
     } catch (err) { log(`Патч-ноуты (${e.author}): ${err.message}`); }
   }
   return { nNew, nUpd };
+}
+// ---------- новый форум патч-ноутов PoE 2 (pathofexile2.com/community/patch-notes, с 1.0) ----------
+// На старом форуме GGG оставляют только короткую тему-указатель «опубликовали на новом форуме» — её не разбираем.
+const PN_POINTER = /Patch Notes Forum|pathofexile2\.com\/community|posted at this location going forward/i;
+const pnIsPointer = T => !!T && !T.unofficial && !T.p2 && (T.size || String(T.text || "").length) < 1500 && PN_POINTER.test(T.text || "");
+const pnReal = T => !!T && !T.unofficial && !T.pointer; // официальный текст GGG (не перевод и не указатель)
+const P2_API = "https://pathofexile2.com/internal-api/community/posts";
+// текст документа редактора форума (heading / paragraph / bulletList / listItem / text) → markdown-подобные строки
+function p2DocText(doc) {
+  const out = [], inl = n => (n.content || []).map(c => c.type === "text" ? c.text : c.type === "hardBreak" ? "\n" : inl(c)).join("");
+  const walk = (n, depth) => { for (const c of n.content || []) {
+    if (c.type === "heading") out.push("", "#".repeat(Math.min(4, (c.attrs?.level || 2) + 1)) + " " + inl(c).trim());
+    else if (c.type === "paragraph") { const t = inl(c).trim(); if (t) out.push(depth ? t : t); }
+    else if (c.type === "bulletList" || c.type === "orderedList") walk(c, depth + 1);
+    else if (c.type === "listItem") { const sub = []; const mark = out.length; walk(c, depth); const lines = out.splice(mark); lines.forEach((l, i) => out.push(i ? "  ".repeat(depth) + l : "  ".repeat(Math.max(0, depth - 1)) + "- " + l)); }
+    else if (c.content) walk(c, depth); } };
+  walk(doc || {}, 0);
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+async function collectPoe2Forum(first) {
+  let nNew = 0, nUpd = 0, err = "";
+  for (const [loc, lang] of [["en", "en-US"], ["ru", "ru-RU"]]) {
+    try {
+      const j = await http(`${P2_API}?limit=20&offset=0&sort=new&tags[]=patch-notes`, { ua: BROWSER_UA, minGap: 3, headers: { Accept: "application/json", "Accept-Language": lang, "X-Requested-With": "XMLHttpRequest" } });
+      for (const P of j?.data || []) {
+        if (!P?.id || !P.content) continue;
+        const text = p2DocText(P.content); if (text.length < 200) continue;
+        const id = (loc === "ru" ? "p2ru:" : "p2:") + P.id, url = `https://pathofexile2.com${loc === "ru" ? "/ru" : ""}/community/post/${P.id}`;
+        const ts = Math.floor(Date.parse(P.createTime || "") / 1000) || now(), old = S.patch.threads[id], hash = md5(text), title = String(P.title || "Patch Notes");
+        if (!old) {
+          nNew++; S.patch.threads[id] = { id, title, url, forum: loc === "ru" ? "Списки изменений (pathofexile2.com, RU)" : "Patch Notes (pathofexile2.com)", author: String(P.author?.name || "GGG").replace(/#\d+$/, ""), ts, first: now(), hash, text, size: text.length, big: PN_BIG.test(title) || text.length > 20000, p2: true, ru: loc === "ru" };
+          if (!first) { const T = S.patch.threads[id], big = T.big, msg = loc === "ru" ? `🇷🇺 GGG выложили русский патч-ноут: «${title}»` : `${big ? "🚨" : "📜"} GGG: «${title}»${big ? " — большой патч-ноут" : ""}`;
+            addAlert("patch", id, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: big }).catch(() => {});
+            if (loc === "en" && S.cfg.patch?.autoAnalyze !== false && S.sample) S.patchQueue = [...new Set([...(S.patchQueue || []), id])]; }
+        } else if (old.hash !== hash) {
+          nUpd++; const was = new Set(String(old.text).split("\n").map(x => x.trim()).filter(Boolean)), added = text.split("\n").map(x => x.trim()).filter(x => x && !was.has(x));
+          const now0 = new Set(text.split("\n").map(x => x.trim()).filter(Boolean)), removed = [...was].filter(x => !now0.has(x));
+          (old.edits ||= []).unshift({ ts: now(), added: added.slice(0, 200), removed: removed.slice(0, 200) }); old.edits = old.edits.slice(0, 10);
+          Object.assign(old, { hash, text, size: text.length, upd: now(), title });
+          if (added.length || removed.length) { const msg = `✏️ GGG обновили «${title}»${loc === "ru" ? " (RU)" : ""}: +${added.length} строк${removed.length ? `, убрано ${removed.length}` : ""}`;
+            addAlert("patch-upd", id + hash, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: old.big }).catch(() => {});
+            if (loc === "en" && S.patch.an[id] && S.sample && added.length) S.patchQueue = [...new Set([...(S.patchQueue || []), id + "#delta"])]; }
+        }
+      }
+    } catch (e) { err = e.message; log(`Патч-ноуты: новый форум PoE 2 (${loc}) — ${e.message}`); }
+  }
+  return { nNew, nUpd, err };
 }
 async function collectPatchNotes() {
   const c = S.cfg.patch || {}; if (c.enabled === false) return "выключено";
@@ -4992,7 +5039,8 @@ async function collectPatchNotes() {
       const hash = md5(p.text), url = `https://www.pathofexile.com/forum/view-thread/${t.id}`;
       if (!old) {
         nNew++; S.patch.threads[t.id] = { id: t.id, title: t.title, url, forum: t.forumName, author: p.author || t.author, ts: p.ts || t.ts || now(), first: now(), hash, text: p.text, size: p.text.length, big: PN_BIG.test(t.title) || p.text.length > 20000 };
-        if (!first) { const big = S.patch.threads[t.id].big, msg = `${big ? "🚨" : "📜"} GGG: «${t.title}»${big ? " — большой патч-ноут" : ""}`;
+        if (pnIsPointer(S.patch.threads[t.id])) S.patch.threads[t.id].pointer = true;
+        else if (!first) { const big = S.patch.threads[t.id].big, msg = `${big ? "🚨" : "📜"} GGG: «${t.title}»${big ? " — большой патч-ноут" : ""}`;
           addAlert("patch", t.id, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: big }).catch(() => {}); if (c.autoAnalyze !== false && S.sample) S.patchQueue = [...new Set([...(S.patchQueue || []), t.id])]; }
       } else if (old.hash !== hash) {
         nUpd++; const was = new Set(String(old.text).split("\n").map(s => s.trim()).filter(Boolean)), added = p.text.split("\n").map(s => s.trim()).filter(s => s && !was.has(s));
@@ -5005,10 +5053,14 @@ async function collectPatchNotes() {
       }
     } catch (e) { log(`Патч-ноуты «${t.title}»: ${e.message}`); }
   }
+  // темы-указатели на новый форум: не разбираем, их разбор (по 185 знакам) убираем
+  for (const T of Object.values(S.patch.threads)) if (pnIsPointer(T)) { if (!T.pointer) { T.pointer = true; if (S.patch.an[T.id] && !S.patch.an[T.id].shared) delete S.patch.an[T.id]; } }
+  S.patchQueue = (S.patchQueue || []).filter(k => !S.patch.threads[k.replace(/#delta$/, "")]?.pointer);
+  const P2 = await collectPoe2Forum(first); nNew += P2.nNew; nUpd += P2.nUpd;
   const ER = await collectEarlyPatchNotes(false);
   // разборы крупных патчей, сделанные по старым правилам (советы «купить старые предметы» для новой лиги), переделываем один раз
   if (S.sample) for (const [k, a] of Object.entries(S.patch.an || {})) { const T = S.patch.threads[k];
-    if (!a.shared && !a.redo && (a.rules || 0) < PN_RULES && pnLeagueStart(T) && T?.text) { a.redo = now(); S.patchQueue = [...new Set([...(S.patchQueue || []), k])]; } }
+    if (!a.shared && !a.redo && (a.rules || 0) < PN_RULES && pnLeagueStart(T) && T?.text && !T.pointer) { a.redo = now(); S.patchQueue = [...new Set([...(S.patchQueue || []), k])]; } }
   S.patch.ts = now(); await writeJson("patch_notes.json", S.patch);
   pnRunQueue();
   return `тем: ${Object.keys(S.patch.threads).length}, новых ${nNew + ER.nNew}, обновлено ${nUpd + ER.nUpd}${ER.nNew ? ` (из них неофициальных переводов: ${ER.nNew})` : ""}${first ? " (первое заполнение — без уведомлений)" : ""}`;
@@ -5138,7 +5190,7 @@ const niKind = k => /^unique$/i.test(k) ? "unique" : /^skill$/i.test(k) ? "skill
 const niHot = () => now() >= Date.UTC(2026, 11, 7) / 1000 && now() < Date.UTC(2026, 11, 16) / 1000;
 function niFromPatches() {
   const N = NI(), list = N.list; let added = 0;
-  const ths = Object.values(S.patch?.threads || {}).filter(t => t.text && (t.big || t.unofficial) && !t.ru).sort((a, b) => (a.unofficial ? 1 : 0) - (b.unofficial ? 1 : 0)); // официальный текст — первым
+  const ths = Object.values(S.patch?.threads || {}).filter(t => t.text && !t.pointer && !pnIsPointer(t) && (t.big || t.unofficial) && !t.ru).sort((a, b) => (a.unofficial ? 1 : 0) - (b.unofficial ? 1 : 0)); // официальный текст — первым
   for (const T of ths) for (const m of String(T.text).matchAll(NI_RX)) {
     const name = m[2].replace(/\s+/g, " ").trim(), kind = niKind(m[1]), key = kind + ":" + name.toLowerCase();
     if (!name || name.length > 60) continue;
@@ -5374,10 +5426,10 @@ function vtCardHtml() {
       ${x.commits.map(c => `${c.title && c.title !== x.title ? `<div><i>${esc(c.title)}</i></div>` : ""}<ul class="v">${c.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`).join("")}</div>`).join("")}</details></div>`;
 }
 function patchView() {
-  const ths = Object.values(S.patch.threads || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
-  const hot = now() < PN_HOT[1] && !ths.some(t => !t.unofficial && /1\.0|full release/i.test(t.title));
+  const ths = Object.values(S.patch.threads || {}).filter(t => !t.pointer && !pnIsPointer(t)).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
+  const hot = now() < PN_HOT[1] && !ths.some(t => pnReal(t) && /1\.0|full release/i.test(t.title));
   const head = `<div class="card" style="margin-bottom:12px"><h3>Патч-ноуты GGG</h3>
-    <p class="muted sm">Официальные патч-ноуты и анонсы с форума pathofexile.com: радар проверяет их каждые ${pnEvery()} мин, ловит новые темы и правки (GGG часто дописывает изменения в последний момент) и присылает уведомление.
+    <p class="muted sm">Официальные патч-ноуты GGG: новый форум патч-ноутов pathofexile2.com (там они выходят с 1.0, в том числе на русском) и старый форум pathofexile.com: радар проверяет их каждые ${pnEvery()} мин, ловит новые темы и правки (GGG часто дописывает изменения в последний момент) и присылает уведомление.
     ${ai ? "Новый патч-ноут сразу разбирается: ИИ выделяет самые важные изменения для билдов, крафта, механик, рынка и фарма." : "Важные строки выделяются по ключевым словам; подробный разбор делает версия радара в Claude — его можно получить от друга через «Обмен»."}
     Патч-ноуты сразу попадают в базу Крафт-помощника как самый свежий официальный источник.</p>
     ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём официальный патч-ноут 1.0 от GGG (обещан на 7 декабря по тихоокеанскому времени, это ночь на 8-е по Киеву). Радар проверяет форум каждые ${pnEvery()} мин.</p>` : ""}
