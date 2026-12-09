@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.45.0";
+const APP_VERSION = "2.46.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -1585,6 +1585,7 @@ function makeShare({ config, secrets, guideIds, market, extras }) {
     if ((S.craftQa || []).length) out.craftQa = S.craftQa.filter(r => !r.shared).slice(0, 40); // ответы Крафт-помощника: у друзей без Claude их не сделать // советы спидранеров: у друзей без Claude их не сделать
     if (Object.keys(S.tree?.an || {}).length || Object.keys(S.tree?.asc || {}).length) out.treeAn = { an: S.tree.an, asc: S.tree.asc };
     if ((S.vt?.reviews || []).length) out.vtReviews = S.vt.reviews.filter(r => !r.shared).slice(0, 10);
+    if (S.starters?.data && !S.starters.shared) out.starters = { ts: S.starters.ts, data: S.starters.data, patchSrc: S.starters.patchSrc || null };
     { const tr = Object.fromEntries(Object.values(NI().list).filter(x => x.data?.ruAi && !x.data.ru).map(x => [x.key, x.data.ruAi])); if (Object.keys(tr).length) out.niRuAi = tr; } // перевод новинок: у друзей без Claude его не сделать
     if (Object.keys(S.patch?.an || {}).length) out.patchAn = Object.fromEntries(Object.entries(S.patch.an).map(([k, a]) => [k, { ...a, thread: (({ text, edits, ...t }) => t)(S.patch.threads[k] || {}) }]));
     if (rv.length) out.newsReviews = Object.fromEntries(rv.map(x => [x.id, { ...x, review: { ...x.review, file: undefined } }]));
@@ -1628,6 +1629,7 @@ async function importShare(d, { config, guides, market }) {
     if (d.treeAn) { for (const k of ["an", "asc"]) for (const [id, a] of Object.entries(d.treeAn[k] || {})) if (!S.tree[k][id] || (S.tree[k][id].ts || 0) < (a.ts || 0)) { S.tree[k][id] = { ...a, shared: true }; nG++; } await writeJson("tree_state.json", S.tree); }
     if (d.patchAn) { for (const [k, a] of Object.entries(d.patchAn)) { const { thread, ...an } = a; if (S.patch.an[k] && (S.patch.an[k].ts || 0) >= (an.ts || 0)) continue; S.patch.an[k] = { ...an, shared: true };
         if (!S.patch.threads[k] && thread?.id) S.patch.threads[k] = { ...thread, text: "", shared: true }; nG++; } await writeJson("patch_notes.json", S.patch); }
+    if (d.starters?.data && Array.isArray(d.starters.data.classes) && (d.starters.ts || 0) > (S.starters?.ts || 0)) { S.starters = { ts: d.starters.ts, data: d.starters.data, patchSrc: d.starters.patchSrc, shared: true, sig: "" }; writeJson("starters.json", S.starters).catch(() => {}); nG++; }
     if (d.niRuAi && typeof d.niRuAi === "object") { const N = NI(); for (const [k, v] of Object.entries(d.niRuAi)) { const x = N.list[k]; if (x?.data && !x.data.ru && !x.data.ruAi && Array.isArray(v?.mods)) { x.data.ruAi = { ...v, shared: true }; nG++; } }
       writeJson("new_items.json", N).catch(() => {}); }
     if (Array.isArray(d.vtReviews)) { const V = VT(), have = new Set((V.reviews || []).map(r => r.ts + (r.guids || []).join())); for (const r of d.vtReviews) if (r?.data && !have.has(r.ts + (r.guids || []).join())) { V.reviews.push({ ...r, shared: true }); nG++; }
@@ -1699,7 +1701,7 @@ function ghApi(path, opt = {}) {
 function asMakePack() {
   const a = AS(), d = makeShare({ guideIds: a.guides !== false ? Object.keys(S.guides) : [], market: a.market !== false, extras: true });
   if (a.guides === false) for (const k of ["guides", "videos", "campTips", "newsReviews"]) delete d[k];
-  if (a.analysis === false) for (const k of ["treeAn", "patchAn", "vtReviews", "niRuAi"]) delete d[k];
+  if (a.analysis === false) for (const k of ["treeAn", "patchAn", "vtReviews", "niRuAi", "starters"]) delete d[k];
   if (a.kb === false) for (const k of ["craftNotes", "kbCorrections", "craftQa"]) delete d[k];
   delete d.config; delete d.update;
   d.from = (a.name || "").trim(); d.auto = true;
@@ -2691,6 +2693,13 @@ $("#main").addEventListener("click", async e => {
     return render(); }
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
+  if (a === "st-cls") { e.preventDefault(); STV.cls = e.target.dataset.v; render(); return; }
+  if (a === "st-now") { e.preventDefault(); e.target.textContent = "Собираю… 1–3 минуты"; runJob("Стартеры", () => collectStarters(true)).then(render); return; }
+  if (a === "st-share") { e.preventDefault(); const v = e.target.dataset.v, md = startersMd(), msg = t => { const m = $("#st-msg"); if (m) m.textContent = t; };
+    if (v === "copy") { try { await navigator.clipboard.writeText(md); msg("скопировано"); } catch (err) { msg("не скопировалось: " + err.message); } }
+    else if (v === "file") { const dir = S.dir + "/export"; await S.desktop.fs.mkdir(dir, { recursive: true }); const f = `${dir}/starters_${new Date().toISOString().slice(0, 10)}.md`; await S.desktop.fs.writeFile(f, md, "utf8"); msg("сохранено: " + f); }
+    else { ST().sentTs = 0; asQueueNew("стартеры"); msg("уйдёт другу в ближайшие пару минут"); }
+    return; }
   if (a === "lp") { e.preventDefault(); const c = lpCfg(), v = e.target.dataset.v;
     if (v === "ag") c.autoGuides = c.autoGuides === false; else if (v === "off") c.off = true; else if (v === "on") c.off = false; else if (v === "t0") { c.t0 = now(); watchResched(); }
     await writeJson("config.json", S.cfg); for (const n of ["YouTube", "Bilibili", "Reddit", "poe.ninja цены", "Рынок редких", "Автогайды"]) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000);
@@ -6014,7 +6023,8 @@ const JOBS = [
   ["Автообмен", autoShareJob, () => watchOn() ? WATCH_MIN.share : 30],
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
   ["vaal.tools", () => collectVaalTools(), vtEvery],
-  ["Автогайды", autoGuidesJob, () => 60]];
+  ["Автогайды", autoGuidesJob, () => 60],
+  ["Стартеры", () => collectStarters(), () => 60]];
 const due = {};
 async function runJob(name, fn) {
   const st = S.jobs[name] ||= {};
@@ -6219,7 +6229,8 @@ function pickupHints() {
 async function autoGuidesJob() {
   const P = lp(), G = P?.guides; if (!G || lpCfg().autoGuides === false) return "выкл";
   if (!S.sample) return "нужен ИИ (версия в приложении Claude)";
-  const cand = [...archetypes().filter(a => L(a.ids).length >= 3).slice(0, G.n).map(a => ["build", a.archetype, a.ids, a.score]),
+  const focus = archetypes().filter(a => L(a.ids).length >= 2 && stFocus().includes(a.cls || ASC_CLASS[a.asc] || S.videos[L(a.ids)[0]]?.cls)).slice(0, 3); // классы в фокусе — первыми
+  const cand = [...focus.map(a => ["build", a.archetype, a.ids, a.score]), ...archetypes().filter(a => L(a.ids).length >= 3 && !focus.includes(a)).slice(0, G.n).map(a => ["build", a.archetype, a.ids, a.score]),
     ...(G.farm ? topicGroups("farm").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.farm).map(g => ["farm", g.key, g.ids, g.score]) : []),
     ...(G.craft ? topicGroups("craft").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.craft).map(g => ["craft", g.key, g.ids, g.score]) : [])];
   const todo = cand.filter(([t, k, ids]) => { const id = comboId(t, k), g = S.guides[id]; if (GB_BUSY[id]) return false; if (!g) return true;
@@ -6232,6 +6243,80 @@ async function autoGuidesJob() {
   (lpCfg().log ||= []).unshift(...done.map(k => ({ ts: now(), k }))); lpCfg().log = lpCfg().log.slice(0, 40);
   return `${P.name}: в очереди ${todo.length}, готово ${done.length}${done.length ? " — " + done.join(", ") : ""}`;
 }
+// ---------- Стартеры по классам: 5–6 стартовых билдов на каждый из 10 классов ----------
+// Кандидаты — только из собранных видео (что реально показывают авторы), ИИ отбирает с учётом патч-ноута 1.0 и правила «лига с нуля».
+const ST_RX = /league ?start|starter|day ?1|ssf|budget|cheap|no ?gear|бюджет|стартер|старт лиги|на старт|с нуля|开荒|新手|리그 ?스타터/i;
+const ST = () => S.starters ||= { ts: 0, data: null, sig: "" };
+function stPatchFacts() {
+  const all = Object.entries(S.patch?.an || {}).map(([k, a]) => ({ k, a, T: S.patch.threads[k.replace(/#.*$/, "")] })).filter(x => x.T && (x.T.big || /1\.0/.test(x.T.title)) && L(x.a.items).length);
+  const best = all.sort((x, y) => (pnReal(y.T) - pnReal(x.T)) || ((y.a.ts || 0) - (x.a.ts || 0)))[0]; if (!best) return { src: null, items: [], meta: null };
+  const items = L(best.a.items).filter(x => ["class", "skill", "meta", "unique", "tree"].includes(x.area) && (x.impact || 0) >= 2).sort((a, b) => (b.impact || 0) - (a.impact || 0)).slice(0, 90).map(x => `${x.title}: ${String(x.detail || "").slice(0, 160)}`);
+  return { src: best.T.title + (pnReal(best.T) ? " (официальный)" : " (перевод)"), items, meta: best.a.summary?.meta || null, ts: best.a.ts || 0 };
+}
+function stCandidates() {
+  const t = now(), by = {};
+  for (const v of Object.values(S.videos)) { if (!v.isBuild || !v.archetype || !v.cls || v.published < t - 21 * 86400 || !inLeague(v)) continue;
+    const c = by[v.cls] ||= {}, a = c[v.archetype] ||= { arch: v.archetype, asc: v.asc || "", skill: v.skill || "", n: 0, starter: 0, ch: new Set(), views: 0, vids: [] };
+    a.n++; a.ch.add(v.channel || v.author || ""); a.views += v.views || 0; if (ST_RX.test((v.title || "") + " " + (v.titleRu || "") + " " + (v.description || "").slice(0, 400))) a.starter++; a.vids.push(v); }
+  const out = {};
+  for (const cls of CLASSES_10) out[cls] = Object.values(by[cls] || {}).map(a => ({ arch: a.arch, asc: a.asc, skill: a.skill, videos: a.n, starterVideos: a.starter, authors: a.ch.size, views: a.views,
+    titles: a.vids.sort((x, y) => (y.views || 0) - (x.views || 0)).slice(0, 3).map(v => (v.titleRu || v.title || "").slice(0, 110)), ids: a.vids.slice(0, 6).map(v => v.id) }))
+    .sort((x, y) => (y.starterVideos * 3 + y.authors * 2 + y.videos) - (x.starterVideos * 3 + x.authors * 2 + x.videos)).slice(0, stFocus().includes(cls) ? 16 : 12);
+  return out;
+}
+async function collectStarters(force) {
+  const P = lpPhase(); if (!force && P !== "pre" && P !== "start") return "вне окна старта лиги";
+  if (!S.sample) return "нужен ИИ (версия в приложении Claude)";
+  const cand = stCandidates(), pf = stPatchFacts(), n = Object.values(cand).reduce((a, x) => a + x.reduce((b, y) => b + y.videos, 0), 0);
+  const sig = `${n}|${pf.ts}|${Object.values(cand).map(x => x.length).join(",")}`, X = ST();
+  if (!force && X.data && (X.sig === sig || now() - X.ts < 3 * 3600)) return "без изменений";
+  const slim = Object.fromEntries(Object.entries(cand).map(([k, v]) => [k, v.map(({ ids, ...r }) => r)]));
+  const d = await S.sample.json(`Ты помогаешь выбрать стартовый билд на старт лиги Path of Exile 2 1.0 (лига Conquerors of Wraeclast). Нужны 5–6 стартеров на КАЖДЫЙ из 10 классов: ${CLASSES_10.join(", ")}.
+Классы в фокусе: ${stFocus().join(", ")} — на них стартуем мы с другом. По ним дай до 8 стартеров, сравни их между собой (что проще на кампании, что лучше масштабируется в эндгейм) и в note класса напиши, какой стартер ты бы выбрал первым и почему.
+${LEAGUE_RESET_RULE}
+Стартер = билд, который проходит кампанию и ранние карты без дорогих предметов, на дешёвых или легко добываемых уникальных и простых редких вещах, и потом масштабируется.
+Правила:
+- бери билды ТОЛЬКО из кандидатов ниже (поле arch переписывай ТОЧНО как в данных); это то, что реально показывают авторы видео. Ничего не выдумывай;
+- кандидаты «X — обзор класса» — это обзоры нового класса, а не один билд: можешь взять из их названий конкретное умение как стартер (arch тогда ставь этого обзора, а в name — умение), но confidence не выше «средней», пока нет отдельных видео-билдов;
+- сверяй с изменениями патча 1.0: ослабленное умение или восхождение — ниже или выкинуть, усиленное — выше; если про билд в патче ничего нет, так и пиши;
+- starterVideos — сколько видео прямо называют это стартером; authors — сколько разных авторов; это главный сигнал надёжности;
+- confidence: «высокая» — несколько авторов, явные стартерные видео и нет нерфа; «средняя» — мало авторов или неясно с патчем; «низкая» — догадка по 1 видео или новый класс без проверок;
+- если по классу надёжных кандидатов меньше 5 — дай сколько есть и прямо скажи это в note класса, не добивай выдумками;
+- why — 1–2 предложения, почему это стартер; patch — что изменил патч (или «в патче без изменений»); budget — что нужно (например «без уникальных», «1–2 дешёвых уника»); risks — главный риск.
+Ответ — JSON: {"summary":"2–3 предложения: общая картина стартеров","classes":[{"cls":"Witch","note":"…","starters":[{"arch":"…","name":"короткое русское название","asc":"…","tier":"S|A|B","confidence":"высокая|средняя|низкая","why":"…","patch":"…","budget":"…","risks":"…"}]}]}
+Изменения патча (${pf.src || "разбора патч-ноута ещё нет — оценивай только по видео и прямо пиши это"}): ${JSON.stringify(pf.items)}
+${pf.meta ? "Мета по разбору патча: " + JSON.stringify(pf.meta).slice(0, 2500) : ""}
+Кандидаты по классам: ${JSON.stringify(slim)}`, { modelTier: "complex" });
+  if (!Array.isArray(d?.classes)) throw new Error("ИИ вернул пустой ответ");
+  for (const c of d.classes) for (const x of L(c.starters)) { const m = (cand[c.cls] || []).find(a => a.arch === x.arch); x.ids = m?.ids || []; x.videos = m?.videos || 0; x.authors = m?.authors || 0; }
+  Object.assign(X, { ts: now(), data: d, sig, patchSrc: pf.src, shared: false });
+  await writeJson("starters.json", X); asQueueNew("стартеры");
+  addAlert("guide", "starters:" + X.ts, `🚀 Обновил стартеры по классам: ${d.classes.reduce((a, c) => a + L(c.starters).length, 0)} билдов на ${d.classes.length} классов`, 9999, {});
+  return `стартеров: ${d.classes.reduce((a, c) => a + L(c.starters).length, 0)}`;
+}
+const STV = { cls: null };
+const stFocus = () => L(lpCfg().focus || ["Duelist", "Shadow"]); // классы в фокусе: Дуэлянт — мой старт, Тень — друга
+function startersMd() {
+  const X = ST(), d = X.data; if (!d) return "";
+  return [`# Стартеры PoE 2 1.0 по классам`, `${new Date(X.ts * 1000).toLocaleString("ru-RU")} · ${X.patchSrc ? "с учётом: " + X.patchSrc : "без разбора патч-ноута"}`, "", d.summary || "", "",
+    ...L(d.classes).flatMap(c => [`## ${c.cls}${c.note ? " — " + c.note : ""}`, ...L(c.starters).map(x => `- **${x.name}** (${x.asc || "—"}) · ${x.tier} · уверенность: ${x.confidence}\n  ${x.why} Патч: ${x.patch}. Нужно: ${x.budget}. Риск: ${x.risks}`), ""]), "— PoE 2 Meta Radar"].join("\n");
+}
+function startersHtml() {
+  const X = ST(), d = X.data;
+  const head = `<div class="card" style="margin-bottom:12px"><h3>🚀 Стартеры по классам</h3>`;
+  if (!d) return head + `<p class="muted sm">${S.sample ? "Радар соберёт 5–6 стартеров на каждый класс из видео авторов и патч-ноута 1.0. Обновляется до старта и в первые 36 часов лиги, когда выходят новые видео." : "Стартеры готовит ИИ — они придут от друга через обмен."}</p>${S.sample ? `<button class="btn pri" data-act="st-now">Собрать стартеры сейчас</button>` : ""}</div>`;
+  const cls = STV.cls && L(d.classes).some(c => c.cls === STV.cls) ? STV.cls : (stFocus().find(f => L(d.classes).some(c => c.cls === f)) || L(d.classes)[0]?.cls), C = L(d.classes).find(c => c.cls === cls) || {};
+  const conf = x => x === "высокая" ? "up" : x === "низкая" ? "down" : "";
+  return head + `<p class="muted sm">${esc(d.summary || "")} <br>Собрано ${ago(X.ts)} назад${X.shared ? " (от друга)" : ""} · ${X.patchSrc ? "с учётом: " + esc(X.patchSrc) : "разбора патч-ноута ещё не было — только по видео"}. «Точно работает» не гарантирует никто до старта: смотрите на уверенность и число авторов.</p>
+    <div class="row" style="flex-wrap:wrap;gap:4px">${[...L(d.classes)].sort((a, b) => stFocus().includes(b.cls) - stFocus().includes(a.cls)).map(c => `<button class="btn ${c.cls === cls ? "pri" : ""}" data-act="st-cls" data-v="${esc(c.cls)}">${stFocus().includes(c.cls) ? "⭐ " : ""}${esc(c.cls)} (${L(c.starters).length})</button>`).join("")}</div>
+    ${C.note ? `<p class="sm">${esc(C.note)}</p>` : ""}
+    <div class="grid">${L(C.starters).map(x => `<div class="card"><h3 style="margin:0">${esc(x.name)} <span class="tag">${esc(x.tier || "")}</span></h3>
+      <div class="muted sm">${esc(x.asc || "")}${x.arch ? " · " + esc(x.arch) : ""} · видео: ${x.videos || 0}, авторов: ${x.authors || 0} · уверенность: <b class="${conf(x.confidence)}">${esc(x.confidence || "?")}</b></div>
+      <p class="sm">${esc(x.why || "")}</p><p class="sm"><b>Патч:</b> ${esc(x.patch || "—")}</p><p class="sm"><b>Нужно:</b> ${esc(x.budget || "—")} · <b>Риск:</b> ${esc(x.risks || "—")}</p>
+      ${L(x.ids).length ? `<ul class="v sm">${L(x.ids).slice(0, 3).map(id => S.videos[id] ? `<li><a href="${esc(safeUrl(S.videos[id].url))}" target="_blank" rel="noopener">${esc(S.videos[id].titleRu || S.videos[id].title)}</a> ${gBtn(id)}</li>` : "").join("")}</ul>` : ""}
+      ${x.arch && L(x.ids).length >= 2 ? comboBtn("build", x.arch, x.ids) : ""}</div>`).join("")}</div>
+    <p class="sm">${S.sample ? `<a href="#" data-act="st-now">обновить сейчас</a> · ` : ""}<a href="#" data-act="st-share" data-v="friend">📤 другу</a> · <a href="#" data-act="st-share" data-v="copy">скопировать</a> · <a href="#" data-act="st-share" data-v="file">в файл (.md)</a> <span id="st-msg" class="muted"></span></p></div>`;
+}
 function leaguePlanHtml() {
   const ph = lpPhase(), c = lpCfg();
   if (!ph) return c.off ? `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">План на лигу выключен. <a href="#" data-act="lp" data-v="on">включить</a></div>` : "";
@@ -6240,7 +6325,7 @@ function leaguePlanHtml() {
   const J = n => S.jobs[n] || {}, last = n => J(n).ts ? ago(J(n).ts) + " назад" : "—";
   return `<div class="card" style="margin-bottom:12px;border-left:3px solid var(--brass)"><h3>🗺️ План на лигу 1.0 — ${ph === "pre" ? `старт ${c.t0 ? "был" : "ожидается"} ${fmt(t0)}${c.t0 ? "" : " (точное время GGG не объявили — радар поймёт старт сам, когда poe.ninja откроет лигу)"}${d > 0 ? `, через ${Math.floor(d / 3600)} ч` : ""}` : `день ${lpDay()} из ${LP_DAYS}`}</h3>
     <ol class="sm" style="margin:4px 0 8px 18px">
-      ${step("pre", "До старта — гайды и сбор информации: видео о билдах каждые 2,5 ч, Bilibili каждый час, Reddit 20 мин; радар сам делает сводные гайды по топ-8 билдам и обновляет их, когда выходят новые видео — чтобы выбрать, на чём ехать.")}
+      ${step("pre", "До старта — гайды и сбор информации: видео о билдах каждые 2,5 ч, Bilibili каждый час, Reddit 20 мин; радар сам делает сводные гайды по топ-8 билдам и обновляет их, когда выходят новые видео, и собирает 5–6 стартеров на каждый класс — чтобы выбрать, на чём ехать.")}
       ${step("start", "Первые 36 часов — кампания: какие билды реально играют, цены poe.ninja каждые 15 мин, Reddit 15 мин, сводные гайды по топ-6 билдам, первые гайды по фарму и крафту.")}
       ${step("end", "Эндгейм, до 14-го дня — рынок и статистика: цены каждые 15 мин, рынок редких по 3 класса каждые 10 мин (что ценится: моды и базы), фарм и крафт — видео каждые 4 ч и сводные гайды по топ-3, сигналы метовых крафтов.")}
     </ol>
@@ -6252,7 +6337,7 @@ function leagueStartView() {
   const head = `<div class="card lbar">${I.base ? `Лига <b>${esc(I.base)}</b>${I.day ? ` · день ${I.day}${I.active ? " — режим старта лиги активен (первые 14 дней)" : ""}` : ""}` : "Выберите лигу в шапке"}
     ${I.base ? `<label class="chk">Старт лиги: <input type="date" id="ls-start" value="${esc(S.cfg.leagueMeta?.[I.base]?.start || "")}"></label><button class="btn" data-act="ls-save">Сохранить</button>` : ""}</div>`;
   const archs = archetypes().slice(0, 6), dsc = dontSellCheap(), up = priceRows().filter(x => x.ch24 != null && (x.listings || 0) >= 10).sort((a, b) => b.ch24 - a.ch24).slice(0, 10), hints = pickupHints(), crafts = topicGroups("craft").filter(g => g.key !== "Разное").slice(0, 4);
-  return leaguePlanHtml() + head + `<div class="split"><div class="card"><h3>Набирают популярность</h3>
+  return leaguePlanHtml() + startersHtml() + head + `<div class="split"><div class="card"><h3>Набирают популярность</h3>
       ${archs.length ? `<ul class="v">${archs.map(a => `<li><b>${esc(a.archetype)}</b> ${a.trending ? '<span class="tag tr">растёт</span>' : ""}${a.isNew ? '<span class="tag new">новый</span>' : ""}
         <span class="muted">· ${a.n24} видео за 24ч · авторов ${a.nChannels}</span>${comboBtn("build", a.archetype, a.ids)}</li>`).join("")}</ul>` : '<p class="muted">Видео о билдах ещё не собраны.</p>'}</div>
     <div class="card"><h3>Признаки метовых крафтов</h3>${metaCraftHtml(4)}</div></div>
@@ -7381,6 +7466,7 @@ async function start() {
   S.craftKb = await readJson("craft_kb.json", { pages: {}, videos: {}, tg: {}, ts: 0 }); S.craftKb.pages ||= {}; S.craftKb.videos ||= {}; S.craftKb.tg ||= {}; S.craftKb.notes ||= {}; await kbLoadNotes().catch(() => {});
   S.baseCat = await readJson("base_catalog.json", { ts: 0, cls: {} }); S.baseCat.cls ||= {};
   S.newItems = await readJson("new_items.json", null) || { ts: 0, list: {}, pages: {}, bases: {} };
+  S.starters = await readJson("starters.json", null) || { ts: 0, data: null, sig: "" };
   for (const x of Object.values(S.newItems.list || {})) if (x.data) niFix(x.data); // английский текст с «русской» страницы poe2db не считаем переводом
   S.vt = await readJson("vaal_tools.json", null) || { items: {}, pages: {}, reviews: [], ts: 0 };
   S.craftQa = await readJson("craft_qa.json", []); if (!Array.isArray(S.craftQa)) S.craftQa = [];
