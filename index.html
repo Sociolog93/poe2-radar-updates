@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.47.0";
+const APP_VERSION = "2.48.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -972,15 +972,20 @@ const comboId = (topic, key) => `combo:${topic}:${key}`;
 const COMBO_MAX = 10; // сводный гайд — до 10 видео: чем больше авторов сходятся, тем надёжнее
 // Последний большой патч GGG (1.0, контентное обновление): видео после него учитывают все изменения — они главный источник,
 // видео до него — только подсказки. С каждым новым большим патчем граница сдвигается сама.
-function lastPatchTs() { let t = 0; for (const T of Object.values(S.patch?.threads || {})) if (pnReal(T) && !T.ru && T.big && (T.ts || 0) > t) t = T.ts; return t; }
+// патч PoE 2 с номером версии (1.0.0, 1.1.0…): не анонс, не PoE 1 (3.x, «Path of Exile: …»), не перевод
+const isPoe2Patch = (T, unoff) => !!T && (unoff ? T.unofficial : pnReal(T) && !pnIsPointer(T) && !T.ru) && /\b[0-2]\.\d+\.\d+[a-z]?\b/.test(T.title || "") && !/\b3\.\d+\.\d+|Path of Exile:(?!\s*2)|Path of Exile 1\b/i.test(T.title || "");
+function lastPatchTs() { const th = Object.values(S.patch?.threads || {}), pick = u => th.filter(T => isPoe2Patch(T, u) && (T.big || T.size > 20000)).reduce((t, T) => Math.max(t, T.ts || 0), 0);
+  return pick(false) || pick(true); } // официальный патч-ноут; пока его нет — время раннего перевода
 const postPatch = v => !!v && (v.published || 0) >= lastPatchTs();
 const byPatchThenViews = (a, b) => (postPatch(b) - postPatch(a)) || (views(b) - views(a));
 async function buildGuide(id) { httpPrio++; try { return await buildGuideInner(id); } finally { httpPrio--; } }
 async function buildGuideInner(id) {
   if (!S.sample) throw new Error("ИИ недоступен в этом окне");
   const combo = id.startsWith("combo:"), def = COMBO_DEFS[id] || (combo ? { topic: S.guides[id]?.topic, key: S.guides[id]?.key, ids: S.guides[id]?.videoIds } : null);
-  const vids = (combo ? L(def?.ids) : [id]).map(x => S.videos[x]).filter(Boolean).sort(combo ? byPatchThenViews : () => 0).slice(0, combo ? COMBO_MAX : 1);
-  const pT = lastPatchTs(), pDate = pT ? new Date(pT * 1000).toLocaleDateString("ru-RU") : null, nPost = vids.filter(postPatch).length;
+  let vids = (combo ? L(def?.ids) : [id]).map(x => S.videos[x]).filter(Boolean).sort(combo ? byPatchThenViews : () => 0);
+  if (combo && vids.filter(postPatch).length >= 2) vids = vids.filter(postPatch); // видео до патча не учитывают изменения — если есть хотя бы 2 свежих, старые не берём
+  vids = vids.slice(0, combo ? COMBO_MAX : 1);
+  const pT = lastPatchTs(), pDate = pT ? new Date(pT * 1000).toLocaleDateString("ru-RU") : null, nPost = vids.filter(postPatch).length, pf = stPatchFacts();
   if (!vids.length) throw new Error("видео не найдены");
   const topic = combo ? (def.topic || "build") : (vids[0].topic === "farm" || vids[0].topic === "craft" ? vids[0].topic : "build");
   const share = 1 / vids.length, src = [], bundles = [], images = [], seen = new Set();
@@ -1021,14 +1026,16 @@ ${b.pobs.map((m, j) => `\nСборка Path of Building${m.url ? " (" + m.url + 
 - В "consensus" перечисли ключевые решения (главное умение и поддержки, восхождение и его порядок, ключевые узлы дерева, обязательные предметы, приоритет характеристик, ${topic === "build" ? "стратегия на кампанию" : "схема и вложения"}) и для каждого — сколько видео из ${vids.length} делают так же (agree) и сколько говорят об этом вообще (of)${pT ? ", причём считай в первую очередь видео после патча" : ""}. Считай честно по материалам.
 - В "trust" оцени, насколько можно доверять сводке: «высокая» — большинство авторов сходятся в ключевых решениях, «средняя» — сходятся частично, «низкая» — мало видео или авторы противоречат; why — коротко почему.
 - В "source_notes" для каждого видео кратко укажи, что из него взято.
-${pT ? `- АКТУАЛЬНОСТЬ: последний большой патч вышел ${pDate}. Видео после него (${nPost} из ${vids.length}) учитывают изменения — они главный источник. Видео до патча используй только там, где патч ничего не менял, а при расхождении всегда верь видео после патча. Если видео после патча нет или одно — так и напиши в trust и не ставь «высокую».` : ""}` : (pT && !postPatch(vids[0]) ? `
+${pT ? `- АКТУАЛЬНОСТЬ: последний большой патч вышел ${pDate}. Видео после него (${nPost} из ${vids.length}) учитывают изменения — они главный источник. Видео до патча (если они вообще попали в материал) — почти не учитывай: только как подсказку там, где патч точно ничего не менял; при любом расхождении верь видео после патча. Если видео после патча нет или одно — так и напиши в trust и не ставь «высокую».` : ""}` : (pT && !postPatch(vids[0]) ? `
 - Видео вышло ДО последнего большого патча (${pDate}): отметь в начале гайда, что часть сведений может быть устаревшей, и не утверждай уверенно то, что патч мог изменить.` : "");
-  const extraSchema = combo ? `
+  const pcSchema = pf.items.length ? `
+ "patch_check": [{"what": "умение / поддержка / предмет / узел", "change": "что изменил патч", "action": "убрано из гайда | заменено на … | оставлено, но слабее | усилено"}]` : "";
+  const extraSchema = pcSchema + (combo ? `
 Дополнительно к схеме добавь поля:
  "conflicts": [{"question": "в чём расхождение", "variants": "видео 1: …; видео 2: …; что выбрать и когда"}],
  "source_notes": [{"n": номер видео, "contribution": "что взято из этого видео"}],
  "consensus": [{"point": "ключевое решение", "agree": число, "of": число, "detail": "как делают большинство"}],
- "trust": {"level": "высокая|средняя|низкая", "why": "…"}` : "";
+ "trust": {"level": "высокая|средняя|низкая", "why": "…"}` : "");
   const prompt = `Ты — опытный тренер по Path of Exile 2 (версия 1.0). По материалам ${combo ? "нескольких видео" : "видео"} составь подробный ${what} НА РУССКОМ ЯЗЫКЕ для игрока,
 ${who}. Объясняй просто и пошагово: что, зачем и в каком порядке делать.
 
@@ -1039,7 +1046,9 @@ ${who}. Объясняй просто и пошагово: что, зачем и
   все схемы дерева по этапам в "tree_stages", порядок асценданса).${comboRules}
 - Названия навыков, камней, предметов, валюты, механик и асцендансов пиши так, как в русской локализации игры, а в скобках английское название,
   например: «Кольцо Дойдры (Doedre's Damning)». Если не уверен в русском названии, пиши только английское.
-- "steps" — ${stepsRule}.
+- "steps" — ${stepsRule}.${pf.items.length ? `
+- ПРОВЕРКА ПО ПАТЧУ (${pf.src}): ниже — изменения патча. Если материал советует умение, поддержку, предмет, узел дерева или механику, которые патч ОСЛАБИЛ или УДАЛИЛ, — не советуй это как в видео: убери или замени тем, что предлагают видео после патча; если замены нет — прямо напиши, что этот элемент больше не работает. Всё такое перечисли в "patch_check". Если патч что-то УСИЛИЛ — отметь это там же.
+Изменения патча: ${JSON.stringify(pf.items)}` : ""}
 - Цифры (доход, стоимость, шансы) бери только из материалов и указывай, что это оценка автора.
 - Ответ — строго один JSON-объект по схеме:
 ${{ build: GUIDE_SCHEMA, farm: FARM_SCHEMA, craft: CRAFT_SCHEMA }[topic]}${extraSchema}
@@ -1051,7 +1060,7 @@ ${images.length ? `\nКАРТИНКИ со страниц (для поля "scre
   const data = await S.sample.json(prompt, { modelTier: combo ? "complex" : "default" });
   if (!data || typeof data !== "object") throw new Error("ИИ вернул пустой ответ");
   const allPobs = bundles.flatMap(b => b.pobs);
-  S.guides[id] = { ts: now(), topic, data, sources: src, thin, thumb, combo, key: def?.key || null, videoIds: vids.map(v => v.id),
+  S.guides[id] = { ts: now(), archived: null, patchSrc: pf.src || null, topic, data, sources: src, thin, thumb, combo, key: def?.key || null, videoIds: vids.map(v => v.id),
     trees: allPobs.flatMap(m => m.pob.trees || []).slice(0, 24), pobUrl: allPobs.find(m => m.url)?.url || null,
     images: L(data.screens).map(x => ({ ...images[+x.n], caption: x.caption })).filter(x => x.url).slice(0, 14) };
   await writeJson("guides.json", S.guides);
@@ -1070,7 +1079,9 @@ const comboHtml = (g, d) => !g.combo ? "" : (d.trust?.level ? `<p><b>Наско�
   (L(d.conflicts).length ? `<h4>Где источники расходятся</h4><ul>${L(d.conflicts).map(c => `<li><b>${esc(c.question)}</b><br>${esc(c.variants)}</li>`).join("")}</ul>` : "") +
   (L(d.source_notes).length ? `<h4>Что взято из каждого видео</h4><ul>${L(d.source_notes).map(n => { const vv = S.videos[L(g.videoIds)[+n.n - 1]];
     return `<li><b>Видео ${esc(n.n)}</b>${vv ? `: <a href="${esc(safeUrl(vv.url))}" target="_blank" rel="noopener">${esc(vv.titleRu || vv.title)}</a>` : ""}<br>${esc(n.contribution)}</li>`; }).join("")}</ul>` : "");
-const guideFoot = id => comboHtml(S.guides[id], S.guides[id].data || {}) + `<p class="muted sm">Гайд составлен ИИ по материалам ${S.guides[id].combo ? "нескольких видео" : "видео"} и может содержать неточности: сверяйтесь с источниками.</p>
+const patchCheckHtml = g => { const d = g?.data || {}; if (!L(d.patch_check).length) return g?.patchSrc ? `<p class="muted sm">Проверено по патчу: ${esc(g.patchSrc)} — устаревших советов не найдено.</p>` : "";
+  return `<h4>Проверка по патчу${g.patchSrc ? ` <span class="muted sm">(${esc(g.patchSrc)})</span>` : ""}</h4><ul>${L(d.patch_check).map(c => `<li><b>${esc(c.what)}</b> — ${esc(c.change || "")} · <span class="${/убран|не работает/i.test(c.action || "") ? "down" : /усил/i.test(c.action || "") ? "up" : ""}">${esc(c.action || "")}</span></li>`).join("")}</ul>`; };
+const guideFoot = id => patchCheckHtml(S.guides[id]) + comboHtml(S.guides[id], S.guides[id].data || {}) + `<p class="muted sm">Гайд составлен ИИ по материалам ${S.guides[id].combo ? "нескольких видео" : "видео"} и может содержать неточности: сверяйтесь с источниками.</p>
     <div class="row"><button class="btn" data-act="g-copy" data-id="${esc(id)}">Копировать текст</button>
       <button class="btn" data-act="g-save" data-id="${esc(id)}">Сохранить в файл</button>
       <button class="btn" data-act="g-share" data-id="${esc(id)}">Поделиться (файл)</button>
@@ -1194,8 +1205,8 @@ function discordHtml(id) {
 }
 function guideText(id) {
   const g0 = S.guides[id], d0 = g0.data || {};
-  const tail = !g0.combo ? "" : "\n" + [d0.trust?.level ? `Доверие к сводке: ${d0.trust.level} — ${d0.trust.why || ""}` : "", L(d0.consensus).length ? "## Где авторы сходятся\n" + L(d0.consensus).map(c => `- ${c.point}: ${c.agree} из ${c.of} — ${c.detail || ""}`).join("\n") : "",L(d0.conflicts).length ? "## Где источники расходятся\n" + L(d0.conflicts).map(c => `- ${c.question}: ${c.variants}`).join("\n") : "",
-    L(d0.source_notes).length ? "## Что взято из каждого видео\n" + L(d0.source_notes).map(n => `- Видео ${n.n} (${S.videos[L(g0.videoIds)[+n.n - 1]]?.url || ""}): ${n.contribution}`).join("\n") : ""].filter(Boolean).join("\n\n");
+  const tail = (L(d0.patch_check).length ? "\n## Проверка по патчу\n" + L(d0.patch_check).map(c => `- ${c.what}: ${c.change} — ${c.action}`).join("\n") + "\n" : "") + (!g0.combo ? "" : "\n" + [d0.trust?.level ? `Доверие к сводке: ${d0.trust.level} — ${d0.trust.why || ""}` : "", L(d0.consensus).length ? "## Где авторы сходятся\n" + L(d0.consensus).map(c => `- ${c.point}: ${c.agree} из ${c.of} — ${c.detail || ""}`).join("\n") : "",L(d0.conflicts).length ? "## Где источники расходятся\n" + L(d0.conflicts).map(c => `- ${c.question}: ${c.variants}`).join("\n") : "",
+    L(d0.source_notes).length ? "## Что взято из каждого видео\n" + L(d0.source_notes).map(n => `- Видео ${n.n} (${S.videos[L(g0.videoIds)[+n.n - 1]]?.url || ""}): ${n.contribution}`).join("\n") : ""].filter(Boolean).join("\n\n"));
   return guideTextBody(id) + tail;
 }
 function guideTextBody(id) {
@@ -1247,9 +1258,10 @@ async function openGuideInner(id, redo) {
 }
 function comboBtn(topic, key, ids) {
   if (L(ids).length < 2) return "";
-  const id = comboId(topic, key); COMBO_DEFS[id] = { topic, key, ids };
-  if (!S.sample && !S.guides[id]) return "";
-  return `<div class="row"><button class="btn ${S.guides[id] ? "" : "pri"}" data-guide="${esc(id)}">${GB_BUSY[id] ? "Готовлю… (окно откроется само)" : S.guides[id] ? (!S.guides[id].imported && (S.guides[id].ts || 0) < lastPatchTs() ? "Сводный гайд ✓ (сделан до патча)" : "Сводный гайд ✓") : `Сводный гайд по ${Math.min(ids.length, COMBO_MAX)} видео`}</button>${S.guides[id] ? `${S.sample ? `<button class="gbtn" data-regen="${esc(id)}">обновить</button>` : ""}` : ""}</div>`;
+  let id = comboId(topic, key); if (S.guides[id]?.mergedInto) id = S.guides[id].mergedInto; else COMBO_DEFS[id] = { topic, key, ids };
+  const G0 = S.guides[id] && !S.guides[id].archived ? S.guides[id] : null; // гайд в архиве (до патча) — считаем, что его нет
+  if (!S.sample && !G0) return "";
+  return `<div class="row"><button class="btn ${G0 ? "" : "pri"}" data-guide="${esc(id)}" data-fresh="1">${GB_BUSY[id] ? "Готовлю… (окно откроется само)" : G0 ? (!G0.imported && (G0.ts || 0) < lastPatchTs() ? "Сводный гайд ✓ (сделан до патча)" : "Сводный гайд ✓") : `Сводный гайд по ${Math.min(ids.length, COMBO_MAX)} видео`}</button>${S.guides[id] ? `${S.sample ? `<button class="gbtn" data-regen="${esc(id)}">обновить</button>` : ""}` : ""}</div>`;
 }
 const gBtn = id => id && S.videos[id] && S.videos[id].topic !== "other" && (S.sample || S.guides[id]) ? `<button class="gbtn" data-guide="${esc(id)}">${S.guides[id] ? "Гайд ✓" : "Разбор"}</button>` : "";
 
@@ -2709,6 +2721,7 @@ $("#main").addEventListener("click", async e => {
     return render(); }
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
+  if (a === "g-arch") { e.preventDefault(); GV.arch = !GV.arch; render(); return; }
   if (a === "st-cls") { e.preventDefault(); STV.cls = e.target.dataset.v; render(); return; }
   if (a === "st-now") { e.preventDefault(); e.target.textContent = "Собираю… 1–3 минуты"; runJob("Стартеры", () => collectStarters(true)).then(render); return; }
   if (a === "st-share") { e.preventDefault(); const v = e.target.dataset.v, md = startersMd(), msg = t => { const m = $("#st-msg"); if (m) m.textContent = t; };
@@ -2717,7 +2730,7 @@ $("#main").addEventListener("click", async e => {
     else { ST().sentTs = 0; asQueueNew("стартеры"); msg("уйдёт другу в ближайшие пару минут"); }
     return; }
   if (a === "lp") { e.preventDefault(); const c = lpCfg(), v = e.target.dataset.v;
-    if (v === "ag") c.autoGuides = c.autoGuides === false; else if (v === "off") c.off = true; else if (v === "on") c.off = false; else if (v === "t0") { c.t0 = now(); watchResched(); }
+    if (v === "ag") c.autoGuides = c.autoGuides === false; else if (v === "off") c.off = true; else if (v === "on") c.off = false; else if (v === "t0") { c.t0 = now(); watchResched(); } else if (v === "rebuild") { c.rebuildAll = now(); ST().v = 0; ST().ts = 0; due["Стартеры"] = 0; due["Автогайды"] = 0; }
     await writeJson("config.json", S.cfg); for (const n of ["YouTube", "Bilibili", "Reddit", "poe.ninja цены", "Рынок редких", "Автогайды"]) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000);
     render(); return; }
   if (a === "watch") { e.preventDefault(); const w = watchCfg(), v = e.target.dataset.v;
@@ -3172,7 +3185,9 @@ function mergeArchRows(rows) {
 }
 function archetypes(onlyRu = false) {
   const sc = S.cfg.signals, t = now();
-  const rows = mergeArchRows(Object.values(S.videos).filter(v => v.isBuild && v.archetype && v.published >= t - 14 * 86400 && inLeague(v) && (!onlyRu || isRu(v))).map(v => ({ ...v })));
+  let rows = Object.values(S.videos).filter(v => v.isBuild && v.archetype && v.published >= t - 14 * 86400 && inLeague(v) && (!onlyRu || isRu(v)));
+  if (rows.filter(postPatch).length >= 30) rows = rows.filter(postPatch); // после большого патча популярность считаем только по свежим видео
+  rows = mergeArchRows(rows.map(v => ({ ...v })));
   const A = {};
   for (const r of rows) {
     const a = A[r.archetype] ||= { archetype: r.archetype, n24: 0, nPrev: 0, w24: 0, wPrev: 0, total: 0, channels: new Set(), sources: new Set(), first: r.published, items: {}, top: [] };
@@ -6044,7 +6059,7 @@ const JOBS = [
   ["Автообмен", autoShareJob, () => watchOn() ? WATCH_MIN.share : 30],
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
   ["vaal.tools", () => collectVaalTools(), vtEvery],
-  ["Автогайды", autoGuidesJob, () => 60],
+  ["Автогайды", autoGuidesJob, () => lpCfg().rebuildAll ? 10 : 60],
   ["Стартеры", () => collectStarters(), () => 60]];
 const due = {};
 async function runJob(name, fn) {
@@ -6247,14 +6262,46 @@ function pickupHints() {
 }
 // Автогайды: радар сам делает сводные гайды по самым популярным билдам (до старта) и по фарму и крафту (в эндгейме).
 // Не больше 1–2 за час, обновляет гайд, если по теме вышло 2+ новых видео.
+// Чистка: дубли слитых билдов и гайды по видео до патча уходят в архив (не удаляются — их можно открыть из архива)
+function guidesTidy() {
+  const pT = lastPatchTs(); if (!pT) return 0;
+  const live = new Set(archetypes().map(a => comboId("build", a.archetype)));
+  for (const t of ["farm", "craft"]) for (const g of topicGroups(t)) live.add(comboId(t, g.key));
+  // ключ слитого билда: «Cyclone — Duelist» → живой «Cyclone — Knight» (то же умение того же класса)
+  const liveBySkill = {}; for (const a of archetypes()) { const v = S.videos[L(a.ids)[0]]; if (v?.skill) liveBySkill[`${v.cls || ""}|${v.skill.toLowerCase()}`] = a.archetype; }
+  let n = 0;
+  for (const [id, g] of Object.entries(S.guides)) { if (g.imported || g.archived || GB_BUSY[id]) continue;
+    const vids = L(g.videoIds).map(x => S.videos[x]).filter(Boolean), anyPost = vids.some(postPatch);
+    if (g.combo && g.topic === "build" && !live.has(id)) { const v = vids[0], to = v?.skill && liveBySkill[`${v.cls || ""}|${v.skill.toLowerCase()}`];
+      if (to && comboId("build", to) !== id) { g.archived = `объединён с «${to}»`; g.mergedInto = comboId("build", to); n++; continue; } }
+    if (!anyPost && vids.length) { g.archived = "сделан по видео до патча — изменения не учтены"; n++; } }
+  return n;
+}
+// «Пересобрать всё»: все сводные гайды, сделанные раньше отметки, переделываются по текущим правилам (по 3 за проход, каждые 10 мин)
+function rebuildQueue() {
+  const since = lpCfg().rebuildAll; if (!since) return [];
+  const live = {}; for (const a of archetypes()) live[comboId("build", a.archetype)] = ["build", a.archetype, a.ids];
+  for (const t of ["farm", "craft"]) for (const g of topicGroups(t)) if (g.key !== "Разное") live[comboId(t, g.key)] = [t, g.key, g.ids];
+  const old = ([id, g]) => !g.imported && !g.archived && (g.ts || 0) < since && !GB_BUSY[id];
+  const combos = Object.entries(S.guides).filter(([id, g]) => id.startsWith("combo:") && old([id, g]) && live[id] && L(live[id][2]).length >= 2).map(([id]) => live[id]);
+  const singles = Object.entries(S.guides).filter(([id, g]) => !id.startsWith("combo:") && old([id, g]) && S.videos[id] && postPatch(S.videos[id])).sort(([a], [b]) => postPatch(S.videos[b]) - postPatch(S.videos[a])).map(([id]) => ["single", id, [id]]);
+  return [...combos, ...singles]; // сначала сводные, потом разборы отдельных видео (свежие первыми)
+}
 async function autoGuidesJob() {
-  const P = lp(), G = P?.guides; if (!G || lpCfg().autoGuides === false) return "выкл";
   if (!S.sample) return "нужен ИИ (версия в приложении Claude)";
+  if (lpCfg().rebuildAll && !lpCfg().tidied) { const n = guidesTidy(); lpCfg().tidied = 1; if (n) { await writeJson("guides.json", S.guides); log(`Гайды: в архив ${n} устаревших и дублей`); } }
+  const RQ = rebuildQueue();
+  if (RQ.length) { const done = [];
+    for (const [t, k, ids] of RQ.slice(0, 3)) { const id = t === "single" ? k : comboId(t, k); if (t !== "single") COMBO_DEFS[id] = { topic: t, key: k, ids }; GB_BUSY[id] = Date.now();
+      try { await buildGuide(id); done.push(t === "single" ? (S.videos[id]?.titleRu || S.videos[id]?.title || id).slice(0, 50) : k); } catch (e) { log(`Пересборка гайдов: ${k} — ${e.message}`); S.guides[id] && (S.guides[id].ts = lpCfg().rebuildAll); } finally { delete GB_BUSY[id]; } }
+    const left = rebuildQueue().length; if (!left) { addAlert("guide", "rebuild:" + lpCfg().rebuildAll, `📘 Пересобрал сводные гайды по новым правилам`, 9999, {}); lpCfg().rebuildAll = 0; lpCfg().tidied = 0; await writeJson("config.json", S.cfg); }
+    return `пересборка гайдов: готово ${done.length}${done.length ? " — " + done.join(", ") : ""}, осталось ${left}`; }
+  const P = lp(), G = P?.guides; if (!G || lpCfg().autoGuides === false) return "выкл";
   const focus = archetypes().filter(a => L(a.ids).length >= 2 && stFocus().includes(a.cls || ASC_CLASS[a.asc] || S.videos[L(a.ids)[0]]?.cls)).slice(0, 3); // классы в фокусе — первыми
   const cand = [...focus.map(a => ["build", a.archetype, a.ids, a.score]), ...archetypes().filter(a => L(a.ids).length >= 3 && !focus.includes(a)).slice(0, G.n).map(a => ["build", a.archetype, a.ids, a.score]),
     ...(G.farm ? topicGroups("farm").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.farm).map(g => ["farm", g.key, g.ids, g.score]) : []),
     ...(G.craft ? topicGroups("craft").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.craft).map(g => ["craft", g.key, g.ids, g.score]) : [])];
-  const todo = cand.filter(([t, k, ids]) => { const id = comboId(t, k), g = S.guides[id]; if (GB_BUSY[id]) return false; if (!g) return true;
+  const todo = cand.filter(([t, k, ids]) => { const id = comboId(t, k), g = S.guides[id]; if (GB_BUSY[id]) return false; if (!g || g.archived) return true;
     const fresh = L(ids).filter(x => !L(g.videoIds).includes(x)), freshPost = fresh.filter(x => postPatch(S.videos[x])).length;
     if (!g.imported && lastPatchTs() > (g.ts || 0) && freshPost >= 1) return true; // гайд сделан до патча, а видео после патча уже есть — переделать сразу
     return !g.imported && (fresh.length >= 2 || freshPost >= 1) && now() - (g.ts || 0) > G.refreshH * 3600; });
@@ -6271,14 +6318,17 @@ async function autoGuidesJob() {
 const ST_RX = /league ?start|starter|day ?1|ssf|budget|cheap|no ?gear|бюджет|стартер|старт лиги|на старт|с нуля|开荒|新手|리그 ?스타터/i;
 const ST = () => S.starters ||= { ts: 0, data: null, sig: "" };
 function stPatchFacts() {
-  const all = Object.entries(S.patch?.an || {}).map(([k, a]) => ({ k, a, T: S.patch.threads[k.replace(/#.*$/, "")] })).filter(x => x.T && (x.T.big || /1\.0/.test(x.T.title)) && L(x.a.items).length);
+  const all = Object.entries(S.patch?.an || {}).map(([k, a]) => ({ k, a, T: S.patch.threads[k.replace(/#.*$/, "")] })).filter(x => x.T && (x.T.big || x.T.size > 20000) && (isPoe2Patch(x.T) || isPoe2Patch(x.T, true)) && L(x.a.items).length); // только большой патч, не хотфиксы
   const best = all.sort((x, y) => (pnReal(y.T) - pnReal(x.T)) || ((y.a.ts || 0) - (x.a.ts || 0)))[0]; if (!best) return { src: null, items: [], meta: null };
-  const items = L(best.a.items).filter(x => ["class", "skill", "meta", "unique", "tree"].includes(x.area) && (x.impact || 0) >= 2).sort((a, b) => (b.impact || 0) - (a.impact || 0)).slice(0, 90).map(x => `${x.title}: ${String(x.detail || "").slice(0, 160)}`);
+  const items = L(best.a.items).filter(x => ["class", "skill", "meta", "unique", "tree", "item"].includes(x.area) && (x.impact || 0) >= 2).sort((a, b) => (b.impact || 0) - (a.impact || 0)).slice(0, 90).map(x => `${x.title}: ${String(x.detail || "").slice(0, 160)}`);
   return { src: best.T.title + (pnReal(best.T) ? " (официальный)" : " (перевод)"), items, meta: best.a.summary?.meta || null, ts: best.a.ts || 0 };
 }
 function stCandidates() {
   const t = now(), by = {};
-  const rows = mergeArchRows(Object.values(S.videos).filter(v => v.isBuild && v.archetype && v.cls && v.published >= t - 21 * 86400 && inLeague(v)).map(v => ({ ...v })));
+  let rows = Object.values(S.videos).filter(v => v.isBuild && v.archetype && v.cls && v.published >= t - 21 * 86400 && inLeague(v));
+  // видео до патча берём только по классам, где свежих видео пока меньше 3 (тогда ИИ видит пометку afterPatch = 0)
+  const postBy = {}; for (const v of rows) if (postPatch(v)) postBy[v.cls] = (postBy[v.cls] || 0) + 1;
+  rows = mergeArchRows(rows.filter(v => postPatch(v) || (postBy[v.cls] || 0) < 3).map(v => ({ ...v })));
   for (const v of rows) {
     const c = by[v.cls] ||= {}, a = c[v.archetype] ||= { arch: v.archetype, asc: v.asc || "", skill: v.skill || "", n: 0, starter: 0, ch: new Set(), views: 0, vids: [], variants: v.ascVariants || null };
     if (v.asc && !a.asc) a.asc = v.asc; a.n++; if (postPatch(v)) { a.post = (a.post || 0) + 1; (a.chPost ||= new Set()).add(v.channel || v.author || ""); } a.ch.add(v.channel || v.author || ""); a.views += v.views || 0; if (ST_RX.test((v.title || "") + " " + (v.titleRu || "") + " " + (v.description || "").slice(0, 400))) a.starter++; a.vids.push(v); }
@@ -6295,11 +6345,11 @@ function stPickIds(vids) { const seen = new Set(), out = [];
   for (const v of ord) if (!out.includes(v.id)) out.push(v.id);
   return out.slice(0, COMBO_MAX); }
 async function collectStarters(force) {
-  const P = lpPhase(); if (!force && P !== "pre" && P !== "start") return "вне окна старта лиги";
+  const P = lpPhase(); if (!force && P !== "pre" && P !== "start" && ST().ts) return "вне окна старта лиги";
   if (!S.sample) return "нужен ИИ (версия в приложении Claude)";
   const cand = stCandidates(), pf = stPatchFacts(), n = Object.values(cand).reduce((a, x) => a + x.reduce((b, y) => b + y.videos, 0), 0);
   const sig = `${n}|${pf.ts}|${lastPatchTs()}|${Object.values(cand).map(x => x.length + ":" + x.reduce((a, y) => a + y.afterPatch, 0)).join(",")}`, X = ST();
-  if (!force && X.data && X.v === 2 && (X.sig === sig || now() - X.ts < 3 * 3600)) return "без изменений"; // v2: одинаковые билды слиты
+  if (!force && X.data && X.v === 3 && (X.sig === sig || now() - X.ts < 3 * 3600)) return "без изменений"; // v2: одинаковые билды слиты
   const slim = Object.fromEntries(Object.entries(cand).map(([k, v]) => [k, v.map(({ ids, ...r }) => r)]));
   const d = await S.sample.json(`Ты помогаешь выбрать стартовый билд на старт лиги Path of Exile 2 1.0 (лига Conquerors of Wraeclast). Нужны 5–6 стартеров на КАЖДЫЙ из 10 классов: ${CLASSES_10.join(", ")}.
 Классы в фокусе: ${stFocus().join(", ")} — на них стартуем мы с другом. По ним дай до 8 стартеров, сравни их между собой (что проще на кампании, что лучше масштабируется в эндгейм) и в note класса напиши, какой стартер ты бы выбрал первым и почему.
@@ -6310,7 +6360,7 @@ ${LEAGUE_RESET_RULE}
 - бери билды ТОЛЬКО из кандидатов ниже (поле arch переписывай ТОЧНО как в данных); это то, что реально показывают авторы видео. Ничего не выдумывай;
 - кандидаты «X — обзор класса» — это обзоры нового класса, а не один билд: можешь взять из их названий конкретное умение как стартер (arch тогда ставь этого обзора, а в name — умение), но confidence не выше «средней», пока нет отдельных видео-билдов;
 - сверяй с изменениями патча 1.0: ослабленное умение или восхождение — ниже или выкинуть, усиленное — выше; если про билд в патче ничего нет, так и пиши;
-- АКТУАЛЬНОСТЬ ВАЖНЕЕ ВСЕГО: последний большой патч вышел ${lastPatchTs() ? new Date(lastPatchTs() * 1000).toLocaleDateString("ru-RU") : "—"}. afterPatch / authorsAfterPatch — видео и авторы ПОСЛЕ патча: только они учитывают изменения, это главный сигнал. Видео до патча (videos − afterPatch) — лишь подсказка: билд, который есть только в видео до патча, ставь не выше tier B и с уверенностью не выше «средней», а если патч его ослабил — убирай;
+- АКТУАЛЬНОСТЬ ВАЖНЕЕ ВСЕГО: последний большой патч вышел ${lastPatchTs() ? new Date(lastPatchTs() * 1000).toLocaleDateString("ru-RU") : "—"}. afterPatch / authorsAfterPatch — видео и авторы ПОСЛЕ патча: только они учитывают изменения, это главный сигнал. Видео до патча почти не учитываются (они не знают изменений): по классам со свежими видео их уже отфильтровали; если у кандидата afterPatch = 0, ставь не выше tier B и уверенность «низкая», а если патч его ослабил — убирай;
 - starterVideos — сколько видео прямо называют это стартером; authors — сколько разных авторов всего;
 - confidence: «высокая» — несколько авторов ПОСЛЕ патча, явные стартерные видео и нет нерфа; «средняя» — мало авторов или неясно с патчем; «низкая» — догадка по 1 видео или новый класс без проверок;
 - если по классу надёжных кандидатов меньше 5 — дай сколько есть и прямо скажи это в note класса, не добивай выдумками;
@@ -6321,12 +6371,12 @@ ${pf.meta ? "Мета по разбору патча: " + JSON.stringify(pf.meta
 Кандидаты по классам: ${JSON.stringify(slim)}`, { modelTier: "complex" });
   if (!Array.isArray(d?.classes)) throw new Error("ИИ вернул пустой ответ");
   for (const c of d.classes) for (const x of L(c.starters)) { const m = (cand[c.cls] || []).find(a => a.arch === x.arch); x.ids = m?.ids || []; x.videos = m?.videos || 0; x.authors = m?.authors || 0; x.afterPatch = m?.afterPatch || 0; }
-  Object.assign(X, { ts: now(), data: d, sig, patchSrc: pf.src, shared: false, v: 2 });
+  Object.assign(X, { ts: now(), data: d, sig, patchSrc: pf.src, shared: false, v: 3 });
   await writeJson("starters.json", X); asQueueNew("стартеры");
   addAlert("guide", "starters:" + X.ts, `🚀 Обновил стартеры по классам: ${d.classes.reduce((a, c) => a + L(c.starters).length, 0)} билдов на ${d.classes.length} классов`, 9999, {});
   return `стартеров: ${d.classes.reduce((a, c) => a + L(c.starters).length, 0)}`;
 }
-const STV = { cls: null };
+const STV = { cls: null }, GV = { arch: false };
 const stFocus = () => L(lpCfg().focus || ["Duelist", "Shadow"]); // классы в фокусе: Дуэлянт — мой старт, Тень — друга
 function startersMd() {
   const X = ST(), d = X.data; if (!d) return "";
@@ -6362,7 +6412,7 @@ function leaguePlanHtml() {
       ${step("end", "Эндгейм, до 14-го дня — рынок и статистика: цены каждые 15 мин, рынок редких по 3 класса каждые 10 мин (что ценится: моды и базы), фарм и крафт — видео каждые 4 ч и сводные гайды по топ-3, сигналы метовых крафтов.")}
     </ol>
     <p class="muted sm">Все две недели — патч-ноуты и хотфиксы, дерево, vaal.tools и новинки poe2db проверяются по режиму патча (каждые 5–15 мин). Автогайды: ${c.autoGuides === false ? "выключены" : S.sample ? `включены, последний проход ${last("Автогайды")}${c.log?.length ? ` · сделано: ${c.log.slice(0, 5).map(x => esc(x.k)).join(", ")}` : ""}` : "нужен ИИ — работают в версии в приложении Claude"}.</p>
-    <p class="sm"><a href="#" data-act="lp" data-v="ag">${c.autoGuides === false ? "включить" : "выключить"} автогайды</a> · <a href="#" data-act="lp" data-v="t0">старт лиги — сейчас</a> · <a href="#" data-act="lp" data-v="off">выключить план</a></p></div>`;
+    <p class="sm">${c.rebuildAll ? `<b>Пересборка гайдов: осталось ${rebuildQueue().length}</b> · ` : `<a href="#" data-act="lp" data-v="rebuild">пересобрать все гайды и стартеры</a> · `}<a href="#" data-act="lp" data-v="ag">${c.autoGuides === false ? "включить" : "выключить"} автогайды</a> · <a href="#" data-act="lp" data-v="t0">старт лиги — сейчас</a> · <a href="#" data-act="lp" data-v="off">выключить план</a></p></div>`;
 }
 function leagueStartView() {
   const I = leagueStartInfo();
@@ -6942,11 +6992,13 @@ const VIEWS = {
   farm() { return topicView("farm"); },
   craft() { return craftHelperHtml() + topicView("craft"); },
   guides() {
-    const ids = Object.keys(S.guides).sort((a, b) => S.guides[b].ts - S.guides[a].ts);
+    const arch = Object.keys(S.guides).filter(id => S.guides[id].archived);
+    const ids = Object.keys(S.guides).filter(id => GV.arch ? S.guides[id].archived : !S.guides[id].archived).sort((a, b) => S.guides[b].ts - S.guides[a].ts);
+    const archBar = arch.length || GV.arch ? `<p class="muted sm">${GV.arch ? `Архив: ${arch.length} гайдов — дубли объединённых билдов и гайды по видео до патча. <a href="#" data-act="g-arch">к актуальным гайдам</a>` : `В архиве ${arch.length} устаревших гайдов (дубли и сделанные по видео до патча). <a href="#" data-act="g-arch">показать архив</a>`}</p>` : "";
     if (!ids.length) return bpCardHtml() + (S.sample ? '<div class="empty">Разборов пока нет. Нажмите «Разбор» у любого видео на вкладках «Билды», «Фарм», «Крафт», «Горячие видео» или «Все видео»: Claude составит пошаговый гайд на русском.</div>' : '<div class="empty">Гайдов пока нет. Их можно получить от друга: «Настройки» → «Обмен с друзьями» → «Импорт».</div>');
-    return bpCardHtml() + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
+    return bpCardHtml() + archBar + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
       const tp = S.guides[id].topic || "build", isC = S.guides[id].combo, sub = isC ? `сводный · ${L(S.guides[id].videoIds).length} видео · ${S.guides[id].key}` : tp === "farm" ? d.mechanic : tp === "craft" ? [d.target, d.method].filter(Boolean).join(" · ") : [d.class, d.ascendancy, d.main_skill].filter(Boolean).join(" · ");
-      return `<div class="card"><span class="tag">${esc(TOPIC_RU[tp])}</span>${isC ? '<span class="tag tr">сводный</span>' : ""}${S.guides[id].imported ? '<span class="tag new">от друга</span>' : ""}<h3>${esc(d.title_ru || (isC ? S.guides[id].key : v.title) || id)}</h3><p class="muted">${esc(sub || "")}</p>
+      return `<div class="card"><span class="tag">${esc(TOPIC_RU[tp])}</span>${isC ? '<span class="tag tr">сводный</span>' : ""}${S.guides[id].imported ? '<span class="tag new">от друга</span>' : ""}${S.guides[id].archived ? `<span class="tag">архив: ${esc(S.guides[id].archived)}</span>` : ""}<h3>${esc(d.title_ru || (isC ? S.guides[id].key : v.title) || id)}</h3><p class="muted">${esc(sub || "")}</p>
         <p>${esc((d.summary || "").slice(0, 220))}</p><div class="row"><button class="btn pri" data-guide="${esc(id)}">Открыть гайд</button><span class="muted">${ago(S.guides[id].ts)} назад</span></div></div>`; }).join("")}</div>`;
   },
   news() { return newsView(); },
@@ -7122,7 +7174,7 @@ $("#main").addEventListener("click", async e => {
   const rg = e.target.closest("[data-regen]");
   if (rg) return openGuide(rg.dataset.regen, true, rg);
   const gb = e.target.closest("[data-guide]");
-  if (gb) return openGuide(gb.dataset.guide, false, gb);
+  if (gb) return openGuide(gb.dataset.guide, !!(gb.dataset.fresh && S.guides[gb.dataset.guide]?.archived), gb); // из карточки билда архивный гайд не открываем — делаем новый
   const sb = e.target.closest("[data-sort]");
   if (sb) { const k = sb.dataset.sort; if (PF.key === k) PF.dir = PF.dir === "desc" ? "asc" : "desc"; else { PF.key = k; PF.dir = k === "name" ? "asc" : "desc"; } PF.limit = 150; return render(); }
   const mkgo = e.target.closest("[data-mkgo]");
@@ -7499,6 +7551,7 @@ async function start() {
   S.baseCat = await readJson("base_catalog.json", { ts: 0, cls: {} }); S.baseCat.cls ||= {};
   S.newItems = await readJson("new_items.json", null) || { ts: 0, list: {}, pages: {}, bases: {} };
   S.starters = await readJson("starters.json", null) || { ts: 0, data: null, sig: "" };
+  if (!S.cfg.rules247) { S.cfg.rules247 = 1; lpCfg().rebuildAll = now(); S.starters.v = 0; S.starters.ts = 0; writeJson("config.json", S.cfg).catch(() => {}); } // новые правила (слияние билдов, только видео после патча) — пересобрать всё один раз
   for (const x of Object.values(S.newItems.list || {})) if (x.data) niFix(x.data); // английский текст с «русской» страницы poe2db не считаем переводом
   S.vt = await readJson("vaal_tools.json", null) || { items: {}, pages: {}, reviews: [], ts: 0 };
   S.craftQa = await readJson("craft_qa.json", []); if (!Array.isArray(S.craftQa)) S.craftQa = [];
