@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.46.0",
+  "version": "2.47.0",
   "date": "2026-12-09",
-  "notes": "Стартеры по классам: 5–6 стартовых билдов на каждый из 10 классов по видео и патч-ноуту 1.0, Дуэлянт и Тень в фокусе; приходят другу через обмен",
-  "sha256": "aef4933562cda4a1770c7b0fbd89746afdd049b7b952a5e45abbcfe8a00210c1",
+  "notes": "Одинаковые билды сливаются (Cyclone — Duelist и Cyclone — Knight); сводный гайд до 10 видео с таблицей «где авторы сходятся» и оценкой доверия; приоритет видео после последнего патча",
+  "sha256": "27b7ae61c7567ca3192c37a7d0798e9abac4f99456a03a5b669b4f466b656417",
   "file": "index.html"
  },
- "signature": "94f53f4000bbec97adaa87e588cc2d127f8da290fdd9f91a1bcc9dbcbd21a16bb0aa470598ff2663a2271df261246a6d4eeaa24028ad33d432f919600bd12b78",
+ "signature": "a48590fcb746f5ff33a6391922b7f5042884287542c5208b785ebb443854ced2b16275e4dd17fb9ce6362630d2e1c8a3fafb67307b7a6789d3e9443987d3a193",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
