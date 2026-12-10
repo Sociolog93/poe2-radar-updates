@@ -27,6 +27,15 @@ h1{font:700 22px/1.05 Cinzel,serif;margin:0;letter-spacing:.02em}h1 b{color:var(
 nav{display:flex;gap:2px;flex-wrap:wrap}
 nav button,.btn{font:inherit;min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid transparent;background:none;color:var(--muted);cursor:pointer}
 nav button.on{color:var(--ink);border-color:var(--acc)}
+#navwrap{display:flex;flex-direction:column;gap:2px;flex:1 1 640px}
+#secs button{font-weight:600;color:var(--ink);padding:6px 11px}#secs button.on{background:var(--panel)}
+#tabs{border-top:1px solid var(--line);padding-top:2px}#tabs button{min-height:32px;padding:3px 11px;font-size:14px}#tabs:not(:has(button:not([hidden]))){display:none}
+details.info{display:inline}details.info>summary{display:inline;cursor:pointer;list-style:none}details.info>summary::-webkit-details-marker{display:none}
+details.info>summary .ib{color:var(--acc);font-size:12px;margin-left:4px;white-space:nowrap}details.info[open]>summary .ib{display:none}
+details.bar{border:1px solid var(--line);border-left:3px solid var(--brass);border-radius:8px;padding:6px 12px;margin-bottom:10px;background:var(--panel);font-size:14px}
+details.bar>summary{cursor:pointer}details.bar[open]{padding-bottom:10px}
+.home-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}.home-grid h3{margin-top:0}
+.hl{list-style:none;margin:0;padding:0}.hl li{padding:4px 0;border-bottom:1px solid var(--line);font-size:14px}.hl li:last-child{border-bottom:none}
 .btn{border-color:var(--line);color:var(--ink);background:var(--panel)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 .btn:focus-visible,nav button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #league{width:auto;max-width:260px;min-height:40px;margin-left:auto}#league+#stat{margin-left:0}
@@ -100,12 +109,13 @@ body.mini header{display:none}body.mini #updbar{display:none}body.mini main{padd
 <body>
 <header>
   <h1>PoE 2 <b>Meta Radar</b></h1>
+  <div id="navwrap"><nav id="secs"></nav>
   <nav id="tabs">
-    <button data-t="start">Старт лиги</button><button data-t="builds" class="on">Билды</button><button data-t="farm">Фарм</button><button data-t="craft">Крафт</button><button data-t="hot">Горячие видео</button>
+    <button data-t="home">Сводка</button><button data-t="start">Старт лиги</button><button data-t="builds" class="on">Билды</button><button data-t="farm">Фарм</button><button data-t="craft">Крафт</button><button data-t="hot">Горячие видео</button>
     <button data-t="prices">Цены</button><button data-t="market">Рынок</button><button data-t="pc">Прайс-чек</button><button data-t="eco">Экономика</button><button data-t="rxb">Regex</button><button data-t="loot">Лутфильтр</button><button data-t="trade">Вотчлист</button><button data-t="stats">Статистика</button><button data-t="camp">Кампания</button><button data-t="mychar">Мой персонаж</button>
     <button data-t="guides">Гайды</button><button data-t="alerts">Сигналы</button><button data-t="news">Сливы 1.0</button><button data-t="patch">Патч-ноуты</button><button data-t="tree">Дерево</button><button data-t="videos">Все видео</button>
     <button data-t="help">Справка</button><button data-t="settings">Настройки</button><button data-t="log">Журнал</button>
-  </nav>
+  </nav></div>
   <select id="league" aria-label="Лига" hidden></select>
   <div id="stat">запуск…</div><button class="gbtn" id="mini-btn" hidden title="Компактное окно с ценами (Alt+Shift+P, если включена горячая клавиша)">Мини-окно цен</button>
 </header>
@@ -125,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.51.0";
+const APP_VERSION = "2.52.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2766,6 +2776,7 @@ $("#main").addEventListener("click", async e => {
   if (a === "ni-check") { e.preventDefault(); const st = S.jobs["Новое в 1.0"] ||= {}; e.target.textContent = "проверяю…";
     for (const x of Object.values(NI().list)) if (!x.data) x.checked = 0; NI().pagesTs = 0;
     try { st.info = await collectNewItems(); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("Новое в 1.0: " + st.info); NIV.open = true; render(); return; }
+  if (a === "pn-all") { e.preventDefault(); PNV.all = !PNV.all; render(); return; }
   if (a === "pn-area") { e.preventDefault(); PNV.area = e.target.closest("[data-a]").dataset.a; render(); return; }
   if (a === "pn-an") { e.preventDefault(); const id = e.target.closest("[data-id]").dataset.id; PNV.open = id; PNV.err = "";
     if (!S.sample) { PNV.err = "разбор делает ИИ — это работает только в версии радара в Claude"; return render(); }
@@ -2999,11 +3010,15 @@ const mkVal = x => x.valE == null && x.valC == null ? "—" : `<span class="${x.
 const UN_SITE = "https://unstoppablepoe.com", UN_SNIPE_RX = /снайп|snipe|трейд-ссылк|ссылк[иа] (на|для) трейд|ссылки для поиска|white bases|белы[ех] баз|синих баз|синие базы/i;
 const UN = () => S.unst ||= { ts: 0, pages: {} };
 function unTradeLinks(doc) {
-  const out = [];
-  for (const a of doc.querySelectorAll("a[href]")) { const h = a.getAttribute("href") || ""; if (!/(pathofexile\.com)?\/trade2?\/(search|exchange)\//i.test(h) || (/^https?:/i.test(h) && !/pathofexile\.com/i.test(h))) continue;
-    const row = a.closest("tr, li, p, div"), sec = (() => { let el = a; while (el && el !== doc.body) { let p = el.previousElementSibling; while (p) { if (/^H[1-4]$/.test(p.tagName)) return p.textContent.trim(); p = p.previousElementSibling; } el = el.parentElement; } return ""; })();
-    const name = (a.textContent || "").trim() || (row?.textContent || "").trim().slice(0, 80);
-    out.push({ name: name.slice(0, 120), href: safeUrl(h.startsWith("http") ? h : "https://www.pathofexile.com" + h), row: (row?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200), sec: sec.slice(0, 80) }); }
+  // идём по странице по порядку: запоминаем текущие заголовки H2 (группа) и H3/H4 (раздел)
+  const out = [], tw = doc.createTreeWalker(doc.body || doc, 1); let h2 = "", h3 = "", el;
+  while ((el = tw.nextNode())) {
+    if (el.tagName === "H1" || el.tagName === "H2") { h2 = el.tagName === "H2" ? el.textContent.trim() : h2; h3 = ""; continue; }
+    if (el.tagName === "H3" || el.tagName === "H4") { h3 = el.textContent.trim(); continue; }
+    if (el.tagName !== "A") continue;
+    const h = el.getAttribute("href") || ""; if (!/(pathofexile\.com)?\/trade2?\/(search|exchange)\//i.test(h) || (/^https?:/i.test(h) && !/pathofexile\.com/i.test(h))) continue;
+    const row = el.closest("tr, li, p, div"), name = (el.textContent || "").trim() || (row?.textContent || "").trim().slice(0, 80);
+    out.push({ name: name.slice(0, 120), href: safeUrl(h.startsWith("http") ? h : "https://www.pathofexile.com" + h), row: (row?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200), grp: h2.slice(0, 80), sec: (h3 || h2).slice(0, 80) }); }
   return out;
 }
 async function collectUnstoppableSite() {
@@ -3011,11 +3026,11 @@ async function collectUnstoppableSite() {
   const xml = await http(UN_SITE + "/sitemap.xml", { text: true, ua: BROWSER_UA, minGap: 2 });
   const doc = new DOMParser().parseFromString(xml, "text/xml"), urls = [...doc.querySelectorAll("url")].map(u => ({ loc: u.querySelector("loc")?.textContent?.trim(), mod: u.querySelector("lastmod")?.textContent?.trim() || "" })).filter(u => u.loc && !/\/en\//.test(u.loc));
   let nNew = 0, nSnipe = 0;
-  for (const u of urls) { const P = X.pages[u.loc]; if (P && P.mod === u.mod && P.checked) continue;
+  for (const u of urls) { const P = X.pages[u.loc]; if (P && P.mod === u.mod && P.checked && P.pv === 2) continue; // pv 2: ссылки с группой (белые / образцовые / синие)
     try { const html = await http(u.loc, { text: true, ua: BROWSER_UA, minGap: 2 }), d = new DOMParser().parseFromString(html, "text/html");
       const title = (d.querySelector("h1")?.textContent || d.title || u.loc).replace(/\s+/g, " ").trim(), links = unTradeLinks(d), text = (d.body?.textContent || "").slice(0, 20000);
       const snipe = links.length >= 5 || (links.length && UN_SNIPE_RX.test(title + " " + text));
-      const was = X.pages[u.loc]; X.pages[u.loc] = { url: u.loc, mod: u.mod, title, first: was?.first || now(), checked: now(), links: snipe ? links : [], nLinks: links.length, snipe };
+      const was = X.pages[u.loc]; X.pages[u.loc] = { url: u.loc, mod: u.mod, pv: 2, title, first: was?.first || now(), checked: now(), links: snipe ? links : [], nLinks: links.length, snipe };
       if (!was && !first) { nNew++; const msg = snipe ? `🎯 Unstoppable выложил трейд-ссылки для снайпа: «${title}» — ${links.length} ссылок` : `🆕 Новая страница на сайте Unstoppable: «${title}»`;
         addAlert("unst", u.loc, msg, 9999, { url: u.loc }); notify(`${msg}\n${u.loc}`, { group: snipe }).catch(() => {}); }
       else if (snipe && was && !was.snipe && !first) { const msg = `🎯 На странице Unstoppable «${title}» появились трейд-ссылки для снайпа: ${links.length}`; addAlert("unst", u.loc + ":snipe", msg, 9999, { url: u.loc }); notify(msg, { group: true }).catch(() => {}); }
@@ -3024,16 +3039,32 @@ async function collectUnstoppableSite() {
   X.ts = now(); await writeJson("unstoppable_site.json", X);
   return `страниц: ${urls.length}${nNew ? `, новых: ${nNew}` : ""}${nSnipe ? `, со ссылками для снайпа: ${nSnipe}` : ""}`;
 }
-const UNV = { open: {} };
+const UNV = { open: {}, q: "" };
+// одна строка = один предмет: ссылки RU и EN на одну и ту же базу собираем вместе, имя берём из строки таблицы
+// «Золотой амулет 75+ Золотой амулет (Gold Amulet)» → «Золотой амулет (Gold Amulet) · ур. 75+»
+const unName = n => { const m = n.match(/^(.+?)\s+(\d+\+?)\s+\1\s*(\(.+\))?$/); return m ? `${m[1]}${m[3] ? " " + m[3] : ""} · ур. предмета ${m[2]}` : n; };
+function unRows(p) {
+  const rows = new Map();
+  for (const l of L(p.links)) { const short = (l.name || "").trim().length <= 3, key = (l.grp || "") + "|" + (l.sec || "") + "|" + ((short ? l.row : l.name) || l.href);
+    const name = (short ? (l.row || "") : l.name).replace(/\b(RU|EN)\b/g, " ").replace(/^\s*\d+\s+/, "").replace(/\s+/g, " ").trim() || "ссылка";
+    const r = rows.get(key) || { name: unName(name), grp: l.grp || "", sec: l.sec || "Ссылки", links: [] };
+    if (!r.links.some(x => x.href === l.href)) r.links.push({ lab: short ? l.name.trim() : (/ru\.pathofexile/.test(l.href) ? "RU" : "трейд"), href: l.href }); rows.set(key, r); }
+  return [...rows.values()];
+}
 function unSnipeHtml() {
   const pages = Object.values(UN().pages).filter(p => p.snipe && L(p.links).length).sort((a, b) => (b.first || 0) - (a.first || 0));
-  if (!pages.length) return `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">🎯 Снайп баз (Unstoppable): бесплатные трейд-ссылки для снайпа белых и синих баз автор обещал выложить на сайте — радар проверяет сайт ${watchOn() ? "каждые 15 мин" : "каждые полчаса"} и пришлёт сигнал, как только они появятся.${UN().ts ? ` Последняя проверка ${ago(UN().ts)} назад.` : ""}</div>`;
-  return `<div class="card" style="margin-bottom:12px"><h3>🎯 Снайп баз — трейд-ссылки Unstoppable</h3><p class="muted sm">Готовые поиски на сайте трейда от автора канала Unstoppable: открываются кликом. Цена и смысл покупки — на ваше усмотрение; на старте лиги цены быстро меняются.</p>
-    ${pages.map(p => { const sec = {}; for (const l of p.links) (sec[l.sec || "Ссылки"] ||= []).push(l);
-      return `<details ${UNV.open[p.url] !== false ? "open" : ""} data-unp="${esc(p.url)}"><summary><b>${esc(p.title)}</b> <span class="muted sm">· ${p.links.length} ссылок · <a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">страница</a></span></summary>
-        ${Object.entries(sec).map(([h, ls]) => `<h4 style="margin:8px 0 4px">${esc(h)}</h4><div class="row" style="flex-wrap:wrap;gap:6px">${ls.map(l => `<a class="gbtn" href="${esc(l.href)}" target="_blank" rel="noopener" title="${esc(l.row)}">${esc(l.name)}</a>`).join("")}</div>`).join("")}</details>`; }).join("")}</div>`;
+  if (!pages.length) return `<div class="card sm" style="padding:8px 14px">🎯 Снайп баз (Unstoppable): бесплатные трейд-ссылки для снайпа баз автор обещал выложить на сайте — радар проверяет сайт ${watchOn() ? "каждые 15 мин" : "каждые полчаса"} и пришлёт сигнал, как только они появятся.${UN().ts ? ` Последняя проверка ${ago(UN().ts)} назад.` : ""}</div>`;
+  const q = UNV.q.trim().toLowerCase();
+  return `<div class="card"><h3>🎯 Снайп баз — трейд-ссылки Unstoppable</h3><p class="muted sm">Готовые поиски от автора канала Unstoppable, открываются кликом (RU — русский сайт трейда, EN — английский). Внимание: ссылки сделаны под лигу из адреса поиска — если там Standard, на сайте трейда переключите лигу на новую. Цена и смысл покупки — на ваше усмотрение.</p>
+    <input id="un-q" placeholder="поиск: амулет, сапоги, Gold Amulet…" value="${esc(UNV.q)}" style="width:100%;margin-bottom:8px">
+    ${pages.map(p => { const sec = {}; for (const r of unRows(p)) if (!q || (r.name + " " + r.sec + " " + r.grp).toLowerCase().includes(q)) (sec[(r.grp && r.grp !== r.sec ? r.grp + " › " : "") + r.sec] ||= []).push(r);
+      const secs = Object.entries(sec); if (!secs.length) return "";
+      return `<h4 style="margin:10px 0 4px">${esc(p.title)} <span class="muted sm">· <a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">страница</a></span></h4>
+        ${secs.map(([h, rs]) => { const k = p.url + "|" + h, open = q || UNV.open[k];
+          return `<details ${open ? "open" : ""} data-unsec="${esc(k)}"><summary><b>${esc(h)}</b> <span class="muted sm">${rs.length}</span></summary>
+            <table class="sm" style="width:100%">${rs.map(r => `<tr><td>${esc(r.name)}</td><td style="white-space:nowrap;text-align:right">${r.links.map(l => `<a class="gbtn" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.lab)}</a>`).join(" ")}</td></tr>`).join("")}</table></details>`; }).join("")}`; }).join("")}</div>`;
 }
-const marketView = () => unSnipeHtml() + marketViewInner(); // снайп-ссылки сверху на всех видах рынка
+const marketView = () => marketViewInner(); // снайп-ссылки — отдельной вкладкой «🎯 Снайп» в рынке
 function marketViewInner() {
   const m = S.cfg.market, lg = S.leagueId, data = S.market[lg] || {};
   if (!viewRars(MK.cls).includes(MK.rar)) MK.rar = rarOf(MK.cls)[0];
@@ -3045,7 +3076,9 @@ function marketViewInner() {
   if (!viewRars(MK.cls).includes(MK.rar)) MK.rar = rarOf(MK.cls)[0];
   const rarChips = `<div class="chips">${viewRars(MK.cls).map(r => { const has = r === "unique" ? uniquesOf(MK.cls).length > 0 : r === "rare" ? Array.isArray(data[MK.cls]?.E) : !!data[MK.cls]?.[r];
     return `<button class="chip ${MK.rar === r ? "on" : ""}" data-mkr="${r}">${esc(MK_RAR[r])}${has ? "" : ' <span>нет данных</span>'}</button>`; }).join("")}</div>`;
-  const chips = `<div class="chips"><button class="chip ${MK.ov ? "on" : ""}" data-mkov="1">🔥 Обзор</button>${m.classes.map(c => `<button class="chip ${!MK.ov && MK.cls === c ? "on" : ""}" data-mk="${esc(c)}">${clsIcon(c)}${esc(CLASS_RU[c] || c)}${data[c] ? ` <span>${ago(data[c].ts)}</span>` : ""}</button>`).join("")}</div>`;
+  const snN = Object.values(UN().pages).reduce((a, p) => a + (p.snipe ? unRows(p).length : 0), 0);
+  const chips = `<div class="chips"><button class="chip ${MK.ov && !MK.snipe ? "on" : ""}" data-mkov="1">🔥 Обзор</button><button class="chip ${MK.snipe ? "on" : ""}" data-mksnipe="1">🎯 Снайп баз${snN ? ` (${snN})` : ""}</button>${m.classes.map(c => `<button class="chip ${!MK.ov && !MK.snipe && MK.cls === c ? "on" : ""}" data-mk="${esc(c)}">${clsIcon(c)}${esc(CLASS_RU[c] || c)}${data[c] ? ` <span>${ago(data[c].ts)}</span>` : ""}</button>`).join("")}</div>`;
+  if (MK.snipe) return chips + unSnipeHtml();
   if (MK.ov) return chips + catchNote + mkOverviewView();
   const B = bandOf(MK.cls, MK.rar);
   const intro = `<p class="muted">${MK.rar === "rare" ? `Радар берёт с торгового сайта лиги <b>${esc(lg || "?")}</b> по ${m.sample} редких предметов (до 100 — столько отдаёт один поиск сайта) в двух диапазонах (${bandText(B)}) и сравнивает их модификаторы.`
@@ -5569,7 +5602,8 @@ function vtCardHtml() {
       ${x.commits.map(c => `${c.title && c.title !== x.title ? `<div><i>${esc(c.title)}</i></div>` : ""}<ul class="v">${c.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`).join("")}</div>`).join("")}</details></div>`;
 }
 function patchView() {
-  const ths = Object.values(S.patch.threads || {}).filter(t => !t.pointer && !pnIsPointer(t)).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
+  // патч-ноуты PoE 1 (3.x) с общего форума GGG не показываем — радар про PoE 2
+  const ths = Object.values(S.patch.threads || {}).filter(t => !t.pointer && !pnIsPointer(t) && !/\b3\.\d+\.\d+[a-z]?\b|Path of Exile:(?!\s*2)/i.test(t.title || "")).sort((a, b) => (b.ts || 0) - (a.ts || 0)), ai = !!S.sample;
   const hot = now() < PN_HOT[1] && !ths.some(t => pnReal(t) && /1\.0|full release/i.test(t.title));
   const head = `<div class="card" style="margin-bottom:12px"><h3>Патч-ноуты GGG</h3>
     <p class="muted sm">Официальные патч-ноуты GGG: новый форум патч-ноутов pathofexile2.com (там они выходят с 1.0, в том числе на русском) и старый форум pathofexile.com: радар проверяет их каждые ${pnEvery()} мин, ловит новые темы и правки (GGG часто дописывает изменения в последний момент) и присылает уведомление.
@@ -5579,7 +5613,7 @@ function patchView() {
     <p class="muted sm">Проверено: ${S.patch.ts ? ago(S.patch.ts) + " назад" : "ещё не было"} · <a href="#" data-act="pn-now">проверить сейчас</a>${pnBusy ? ` · <b>Разбираю «${esc(pnBusy.title)}»: ${esc(pnBusy.step)} · ${Math.round((Date.now() - pnBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
   if (!ths.length) return leaguePlanHtml() + watchHtml() + head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
   const cur = S.patch.threads[PNV.open] || ths[0];
-  const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, 20).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}</div>`;
+  const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, PNV.all ? 40 : 8).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}${ths.length > 8 ? `<a href="#" data-act="pn-all" class="sm">${PNV.all ? "свернуть" : `ещё ${ths.length - 8}`}</a>` : ""}</div>`;
   const A = S.patch.an[cur.id], s = A?.summary || {}, L2 = x => Array.isArray(x) ? x : [], it = n => A?.items?.[(+n || 0) - 1];
   const ref = r => L2(r).map(n => it(n) ? `<a href="#pn-i${n}" title="${esc(it(n).title)}">[${n}]</a>` : "").join(" ");
   const stars = n => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
@@ -6156,7 +6190,7 @@ async function wtick(force) {
 }
 // если режим патча включили или продлили — ближайшие проверки переносим на новые интервалы
 const watchResched = () => { for (const n of WATCH_JOBS) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000); for (const n of ["Reddit", "Сливы 1.0", "Автообмен"]) if (due[n]) due[n] = Math.min(due[n], Date.now() + 60000); };
-function watchHtml() {
+function watchFull() {
   const J = n => S.jobs[n] || {}, last = n => J(n).running ? "сейчас" : J(n).ts ? ago(J(n).ts) + " назад" : "—", next = n => due[n] ? Math.max(0, Math.round((due[n] - Date.now()) / 60000)) + " мин" : "—";
   if (!watchOn()) return `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">Режим патча выключен: патч-источники проверяются в обычном темпе. <a href="#" data-act="watch" data-v="on">включить снова</a></div>`;
   const rows = [["Форум GGG и переводы патч-ноута", "Патч-ноуты GGG", WATCH_MIN.patch], ["vaal.tools", "vaal.tools", WATCH_MIN.vt], ["Пассивное дерево", "Пассивное дерево", WATCH_MIN.tree], ["Новинки на poe2db", "Новое в 1.0", WATCH_MIN.ni], ["Reddit", "Reddit", WATCH_MIN.reddit], ["Сливы и новости", "Сливы 1.0", WATCH_MIN.news], ["Обмен с другом", "Автообмен", WATCH_MIN.share]];
@@ -6167,7 +6201,7 @@ function watchHtml() {
 }
 
 // ---------------- интерфейс ----------------
-let tab = "builds", filter = "";
+let tab = "home", filter = "";
 function spark(points) {
   const v = points.filter(p => p[1] != null);
   if (v.length < 2) return '<p class="muted">Недостаточно истории: график появится после нескольких обновлений.</p>';
@@ -6465,7 +6499,22 @@ function startersHtml() {
       ${x.arch && L(x.ids).length >= 2 ? comboBtn("build", x.arch, x.ids) : ""}</div>`).join("")}</div>
     <p class="sm">${S.sample ? `<a href="#" data-act="st-now">обновить сейчас</a> · ` : ""}<a href="#" data-act="st-share" data-v="friend">📤 другу</a> · <a href="#" data-act="st-share" data-v="copy">скопировать</a> · <a href="#" data-act="st-share" data-v="file">в файл (.md)</a> <span id="st-msg" class="muted"></span></p></div>`;
 }
-function prioHtml() {
+// Служебные карточки — одной строкой; подробности по клику (состояние запоминается)
+const BAR_OPEN = {};
+const barWrap = (key, sum, full) => !full ? "" : `<details class="bar" data-bar="${key}" ${BAR_OPEN[key] ? "open" : ""}><summary>${sum}</summary>${full.replace(/^<div class="card"[^>]*>/, "<div>")}</details>`;
+function watchHtml() {
+  if (!watchOn()) return "";
+  const J = S.jobs["Патч-ноуты GGG"] || {};
+  return barWrap("watch", `🔥 Режим патча — ещё ${watchLeft()} · форум GGG и переводы каждые ${WATCH_MIN.patch} мин${J.ts ? ` · проверено ${ago(J.ts)} назад` : ""}`, watchFull());
+}
+function prioHtml() { return barWrap("prio", `⭐ Приоритетные авторы: ${prioList().map(x => esc(x.name || x.h || x.id)).join(", ")}`, prioFull()); }
+function leaguePlanHtml() {
+  const ph = lpPhase(), c = lpCfg(); if (!ph) return leaguePlanFull();
+  const t0 = lpT0(), d = t0 - now(), rb = c.rebuildAll ? ` · пересборка гайдов: осталось ${rebuildQueue().length}` : "";
+  const sum = ph === "pre" ? `🗺️ До старта лиги${d > 0 ? ` ~${Math.floor(d / 3600)} ч` : ""} — упор на гайды и стартеры${rb}` : `🗺️ Лига, день ${lpDay()} из ${LP_DAYS} — ${LP[ph].name}${rb}`;
+  return barWrap("lp", sum, leaguePlanFull());
+}
+function prioFull() {
   return `<div class="card" style="margin-bottom:12px"><h3>⭐ Приоритетные авторы</h3><p class="muted sm">Их каналы радар читает целиком, а в сводных гайдах, стартерах и автогайдах их свежие видео идут первыми. Добавить: вставьте ссылку на любое видео автора, на канал или @имя.</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">${prioList().map((x, i) => `<span class="tag">${esc(x.name || x.h || x.id)} <a href="#" data-act="prio-del" data-i="${i}" title="убрать">✕</a></span>`).join("")}</div>
     <div class="row" style="margin-top:8px"><input id="prio-in" placeholder="https://youtu.be/… или @канал" style="flex:1"><button class="btn" data-act="prio-add">Добавить</button></div><span id="prio-msg" class="muted sm"></span></div>`;
@@ -6486,7 +6535,7 @@ async function prioAdd(raw) {
   PRIO_IDS = null; S.topicDue.youtube = 0; due["YouTube"] = 0; await writeJson("config.json", S.cfg);
   return `добавлен: ${item.name} — его видео подтянутся при ближайшем сборе YouTube`;
 }
-function leaguePlanHtml() {
+function leaguePlanFull() {
   const ph = lpPhase(), c = lpCfg();
   if (!ph) return c.off ? `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">План на лигу выключен. <a href="#" data-act="lp" data-v="on">включить</a></div>` : "";
   const t0 = lpT0(), d = t0 - now(), fmt = x => new Date(x * 1000).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
@@ -6838,6 +6887,9 @@ function lfReadForm() {
   return true;
 }
 let lfSaveT = 0;
+$("#main").addEventListener("input", e => { if (e.target?.id === "un-q") { UNV.q = e.target.value; clearTimeout(UNV.t); UNV.t = setTimeout(() => { render(); const el = $("#un-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
+$("#main").addEventListener("toggle", e => { const b = e.target?.dataset?.bar; if (b) BAR_OPEN[b] = e.target.open; }, true);
+$("#main").addEventListener("toggle", e => { const k = e.target?.dataset?.unsec; if (k && !UNV.q) UNV.open[k] = e.target.open; }, true);
 const lfLive = e => {
   if (!e.target?.matches?.("[data-lfb], [data-lfg], input[id^=\"lf-\"], select[id^=\"lf-\"]")) return;
   if (!lfReadForm()) return;
@@ -6869,6 +6921,24 @@ function campPublish() { if (VIEWER || !S.dir) return; writeJson("camp_now.json"
 setInterval(() => { if (S.started && !VIEWER && campCfg().follow !== false && S.cfg.gamelog?.enabled && (tab === "camp" || S.mini)) { const before = S.glog?.cur?.seed; Promise.resolve(readGameLog()).then(() => { if (S.glog?.cur?.seed !== before && (tab === "camp" || S.mini) && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) render(); }).catch(() => {}); } }, 10000);
 
 const VIEWS = {
+  home() {
+    const t = now(), more = (go, txt, x = "") => `<p class="sm" style="margin:6px 0 0"><a href="#" data-go="${go}"${x}>${txt} →</a></p>`;
+    const IMP = new Set(["patch", "tree", "new10", "vt", "unst", "guide", "league", "tg", "metacraft"]); // главное: патч, новинки, гайды, новая лига, посты авторов, метовые крафты
+    const al = S.alerts.filter(a => a.ts > t - 86400 && IMP.has(alertGroup(a.kind))).slice(-10).reverse();
+    const cAl = `<div class="card"><h3>📌 Главное за сутки</h3>${al.length ? `<ul class="hl">${al.map(a => `<li><span class="muted sm">${ago(a.ts)}</span> ${a.url ? `<a href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.msg)}</a>` : esc(a.msg)}</li>`).join("")}</ul>` : '<p class="muted sm">За сутки важного не было.</p>'}${more("alerts", "все сигналы")}</div>`;
+    const X = ST(), d = X.data, F = stFocus();
+    const cSt = `<div class="card"><h3>🚀 Стартеры: ${F.map(esc).join(" и ")}</h3>${d ? F.map(cl => { const C = L(d.classes).find(c => c.cls === cl); if (!C) return "";
+        return `<p class="sm" style="margin:6px 0 2px"><b>⭐ ${esc(cl)}</b></p><ul class="hl">${L(C.starters).slice(0, 3).map(x => `<li>${esc(x.name)} <span class="tag">${esc(x.tier || "")}</span> <span class="${x.confidence === "высокая" ? "up" : x.confidence === "низкая" ? "down" : "muted"} sm">${esc(x.confidence || "")}</span> <span class="muted sm">· после патча: ${x.afterPatch || 0} видео</span></li>`).join("")}</ul>`; }).join("") + `<p class="muted sm">обновлено ${ago(X.ts)} назад</p>` : '<p class="muted sm">Стартеры ещё не собраны.</p>'}${more("start", "все стартеры и классы")}</div>`;
+    const gs = Object.entries(S.guides).filter(([, g]) => !g.archived).sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0)).slice(0, 6);
+    const cG = `<div class="card"><h3>📘 Свежие гайды</h3>${gs.length ? `<ul class="hl">${gs.map(([id, g]) => `<li><a href="#" data-guide="${esc(id)}">${esc(g.data?.title_ru || g.data?.title || id.replace(/^combo:\w+:/, "Сводный: "))}</a> <span class="muted sm">${g.combo ? `сводный · ${L(g.videoIds).length} видео · ` : ""}${ago(g.ts)} назад</span></li>`).join("")}</ul>` : '<p class="muted sm">Гайдов пока нет.</p>'}${more("guides", "все гайды")}</div>`;
+    const arch = archetypes().slice(0, 6);
+    const cB = `<div class="card"><h3>⚔️ Билды в тренде</h3>${arch.length ? `<ul class="hl">${arch.map(a => `<li>${esc(a.archetype)} ${a.isNew ? '<span class="tag new">новый</span>' : ""}<span class="muted sm"> · за 24ч: ${a.n24} · авторов: ${a.nChannels}</span></li>`).join("")}</ul>` : '<p class="muted sm">Данных пока нет.</p>'}${more("builds", "все билды")}</div>`;
+    const mv = priceMovers(8);
+    const cP = `<div class="card"><h3>💰 Цены: заметные изменения</h3>${mv.length ? `<ul class="hl">${mv.map(x => `<li>${esc(x.name)} ${pct(x.pct)} <span class="muted sm">${esc(x.basis)}</span></li>`).join("")}</ul>` : '<p class="muted sm">Пока нет данных об изменениях (нужны сутки работы в лиге).</p>'}${more("prices", "все цены")}</div>`;
+    const snN = Object.values(UN().pages).reduce((a, p) => a + (p.snipe ? unRows(p).length : 0), 0);
+    const cS = snN ? `<div class="card"><h3>🎯 Снайп баз</h3><p class="sm">${snN} готовых поисков от Unstoppable: белые, образцовые и синие базы.</p>${more("market", "открыть снайп", ' data-mksnipe="1"')}</div>` : "";
+    return leaguePlanHtml() + watchHtml() + `<div class="home-grid">${cAl}${cSt}${cG}${cB}${cP}${cS}</div>`;
+  },
   builds() {
     const a = archetypes(ruOnly());
     const b = currentBase(), m = b ? S.cfg.leagueMeta[b] : null;
@@ -7104,15 +7174,46 @@ async function render() {
   if (selHold && Date.now() - selHold < 20000) { selPending = true; return; }
   const a = document.activeElement, id = a && $("#main").contains(a) ? a.id : null;
   let pos = null; try { pos = id ? a.selectionStart : null; } catch (e) {}
+  if (!VIEWS[tab]) tab = "home"; syncNav();
   $("#main").innerHTML = S.mini ? miniView() : VIEWS[tab]();
+  if (!S.mini && tab !== "log" && tab !== "settings") compactInfo($("#main"));
   if (tab === "tree" && !S.mini) treeMount();
   if (id) { const i = document.getElementById(id); if (i) { i.focus(); try { if (pos != null) i.setSelectionRange(pos, pos); } catch (e) {} } }
+}
+// ---------- Навигация: разделы → вкладки ----------
+const SECTIONS = [
+  ["home", "🏠 Сводка", ["home"]],
+  ["build", "⚔️ Билды", ["start", "builds", "guides", "hot", "videos", "camp"]],
+  ["eco", "💰 Экономика", ["prices", "market", "eco", "trade", "pc"]],
+  ["craft", "🔨 Крафт", ["craft", "farm", "rxb", "loot"]],
+  ["news", "📰 Новости", ["patch", "tree", "news", "alerts"]],
+  ["me", "📊 Статистика", ["stats", "mychar"]],
+  ["svc", "⚙️", ["settings", "help", "log"]]];
+const secOf = t => (SECTIONS.find(x => x[2].includes(t)) || SECTIONS[1])[0];
+const LAST_TAB = {};
+function syncNav() {
+  const h = new Set(S.cfg?.ui?.hiddenTabs || []), sec = secOf(tab), S0 = SECTIONS.find(x => x[0] === sec); LAST_TAB[sec] = tab;
+  const secs = $("#secs"); if (secs) { if (!secs.childElementCount) secs.innerHTML = SECTIONS.map(([k, n]) => `<button data-sec="${k}"${k === "svc" ? ' title="Настройки, справка, журнал"' : ""}>${n}</button>`).join("");
+    secs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.sec === sec)); }
+  const tabsEl = $("#tabs"); if (tabsEl && !tabsEl.dataset.ord) { tabsEl.dataset.ord = "1"; for (const [, , ts] of SECTIONS) for (const t of ts) { const b = tabsEl.querySelector(`button[data-t="${t}"]`); if (b) tabsEl.appendChild(b); } } // порядок подвкладок — как в разделах
+  const vis = S0[2].filter(t => !h.has(t));
+  document.querySelectorAll("#tabs button").forEach(b => { b.hidden = !(vis.length > 1 && vis.includes(b.dataset.t)); b.classList.toggle("on", b.dataset.t === tab); });
+}
+// Длинные пояснения сворачиваются: видна первая фраза и «ⓘ подробнее» — меньше текста на экране
+function compactInfo(root) {
+  for (const p of root.querySelectorAll("p.muted, p.muted.sm, .card > p.sm.muted")) {
+    if (p.closest("details.info, details.bar, #modal") || p.dataset.full) continue;
+    const txt = p.textContent.trim(); if (txt.length < 170) continue;
+    const m = txt.match(/^(.{40,150}?[.!?…])\s/); const first = (m ? m[1] : txt.slice(0, 120) + "…");
+    const d = document.createElement("details"); d.className = "info"; const sm = document.createElement("summary");
+    sm.innerHTML = `<span class="${p.className}">${esc(first)}</span><span class="ib">ⓘ подробнее</span>`; d.appendChild(sm);
+    const body = p.cloneNode(true); body.dataset.full = "1"; d.appendChild(body); p.replaceWith(d);
+  }
 }
 // Вкладки, которые можно спрятать из меню (код остаётся, включаются в «Настройках»)
 const HIDEABLE = [["pc", "Прайс-чек"], ["mychar", "Мой персонаж"], ["camp", "Кампания"]];
 function applyTabs() { const h = new Set(S.cfg?.ui?.hiddenTabs || []);
-  document.querySelectorAll("#tabs button").forEach(b => { b.hidden = h.has(b.dataset.t); });
-  if (h.has(tab)) { tab = "builds"; document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === tab)); } }
+  if (h.has(tab)) tab = "home"; syncNav(); }
 function alertMini(t) { const b = document.createElement("p"); b.className = "down sm"; b.textContent = t; $("#main").prepend(b); setTimeout(() => b.remove(), 8000); }
 function renderStat() {
   const counts = {}; for (const v of Object.values(S.videos)) counts[v.source] = (counts[v.source] || 0) + 1;
@@ -7124,9 +7225,15 @@ function renderStat() {
 
 $("#tabs").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || !S.desktop?.fs) return;
-  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
-  tab = b.dataset.t; filter = ""; render();
+  tab = b.dataset.t; filter = ""; render(); window.scrollTo(0, 0);
 });
+$("#secs").addEventListener("click", e => {
+  const b = e.target.closest("[data-sec]"); if (!b || !S.desktop?.fs) return;
+  const S0 = SECTIONS.find(x => x[0] === b.dataset.sec), h = new Set(S.cfg?.ui?.hiddenTabs || []);
+  tab = LAST_TAB[S0[0]] && !h.has(LAST_TAB[S0[0]]) ? LAST_TAB[S0[0]] : S0[2].find(t => !h.has(t)) || "home"; filter = ""; render(); window.scrollTo(0, 0);
+});
+// переход на вкладку из любой карточки: <a data-go="market">
+$("#main").addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (!g) return; e.preventDefault(); tab = g.dataset.go; if (g.dataset.mksnipe) MK.snipe = true; render(); window.scrollTo(0, 0); });
 $("#main").addEventListener("input", e => {
   const id = e.target.id;
   if (id === "flt") { filter = e.target.value.toLowerCase(); render(); }
@@ -7278,8 +7385,9 @@ $("#main").addEventListener("click", async e => {
   const rxc = e.target.closest("[data-rxcopy]");
   if (rxc) { try { await navigator.clipboard.writeText(rxc.dataset.rxcopy); rxc.textContent = "скопировано"; } catch (err) { rxc.textContent = "не удалось"; } return; }
   const mk = e.target.closest("[data-mk]");
-  if (mk) { MK.cls = mk.dataset.mk; MK.ov = false; MK.err = ""; return render(); }
-  if (e.target.closest("[data-mkov]")) { MK.ov = true; return render(); }
+  if (mk) { MK.cls = mk.dataset.mk; MK.ov = false; MK.snipe = false; MK.err = ""; return render(); }
+  if (e.target.closest("[data-mkov]")) { MK.ov = true; MK.snipe = false; return render(); }
+  if (e.target.closest("[data-mksnipe]")) { MK.snipe = true; return render(); }
   const mklf = e.target.closest("[data-mklf]"); if (mklf) { const c = S.cfg.lootfilter ||= {}, list = String(c.craftBases || "").split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
     if (!list.includes(mklf.dataset.mklf)) list.push(mklf.dataset.mklf); c.craftBases = list.join("\n"); await writeJson("config.json", S.cfg); log("Лутфильтр: база добавлена в свои базы для крафта — " + mklf.dataset.mklf); return render(); }
   const stl = e.target.closest("[data-stl]");
@@ -7717,7 +7825,7 @@ async function start() {
   prefetchIcons();
   await setupTray();
   try { await league(); } catch (e) { log("лиги: " + e.message); }
-  if (leagueStartInfo().active) { tab = "start"; document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === "start")); }
+  // стартовый экран — «Сводка» (в ней и старт лиги, и главное за сутки)
   render(); renderStat();
   if (!S.cfg.youtube.apiKey) log("Добавьте ключ YouTube во вкладке «Настройки», чтобы собирать YouTube");
   tick(); wtick();
