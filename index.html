@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.49.0";
+const APP_VERSION = "2.50.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -169,7 +169,7 @@ const DEFAULT_CONFIG = {
   eco: { minVol: 50 },
   rxPresets: [], rx: { lang: "ru", ruProps: {} },
   // База крафта: сайты с гайдами и YouTube-каналы авторов (для Крафт-помощника и отслеживания новых гайдов)
-  craftKb: { enabled: true, sites: ["https://unstoppablepoe.com/"], channels: ["@Unstoppablebtw"], telegram: ["unstoppablebtttw"], everyHours: 6, videosPerRun: 4, notebookVideos: NB_VIDEOS },
+  craftKb: { enabled: true, sites: ["https://unstoppablepoe.com/"], channels: ["@Unstoppablebtw", "UC_8Snc__m__BwwjN6kTUYiQ"], telegram: ["unstoppablebtttw", "podval_batona"], everyHours: 6, videosPerRun: 4, notebookVideos: NB_VIDEOS },
   tree: { autoAnalyze: true },
   patch: { enabled: true, everyMin: 30, autoAnalyze: true, since: "2026-11-01" },
   news: { enabled: true, everyMin: 360, lookbackDays: 30, keepDays: 60, vaalTools: true, since: "2026-11-06",
@@ -497,6 +497,7 @@ async function collectYouTube() {
     }
   }
   for (const v of Object.values(S.videos)) if (v.source === "youtube" && v.published > now() - 7 * 86400) ids.add(v.id.split(":")[1]);
+  for (const [yid, x] of Object.entries(S.craftKb?.tgYt || {})) if (now() - (x.ts || 0) < 14 * 86400) { ids.add(yid); trusted.add(yid); } // видео из постов Telegram-каналов авторов
   const all = [...ids]; let n = 0;
   for (let i = 0; i < all.length; i += 50) {
     try {
@@ -2526,6 +2527,30 @@ async function kbNotebookVideos() {
   }
   return { found, subs };
 }
+// ---------- Telegram-каналы авторов: открытая веб-лента t.me/s/<имя> (без входа) ----------
+async function collectTelegram() {
+  const c = S.cfg.craftKb || {}; if (!c.enabled || !L(c.telegram).length) return "нет каналов";
+  S.craftKb.tg ||= {}; let nTg = 0; const tgFilled = Object.keys(S.craftKb.tg).length > 0;
+  for (const name of c.telegram || []) {
+    try { const html = await http(`https://t.me/s/${encodeURIComponent(name)}`, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 });
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      for (const m of doc.querySelectorAll(".tgme_widget_message[data-post]")) {
+        const post = m.getAttribute("data-post"), text = (m.querySelector(".tgme_widget_message_text")?.innerText || m.querySelector(".tgme_widget_message_text")?.textContent || "").replace(/\s+\n/g, "\n").trim();
+        if (!post || text.length < 40) continue;
+        const dt = m.querySelector("time[datetime]")?.getAttribute("datetime"), date = dt && Date.parse(dt) ? Math.floor(Date.parse(dt) / 1000) : null;
+        if (!tgRelevant(text)) continue; // посты не про игру (жизнь автора, мемы) — не сигнал и не в базу знаний
+        if (!S.craftKb.tg[post]) { nTg++; if (tgFilled && (S.craftKb.tgCh || {})[name] && addAlert("craftkb-tg", post, `✈️ Новый пост в Telegram ${name}: «${text.slice(0, 80)}…»`, 9999, { url: `https://t.me/${post}` })) notify(`✈️ ${name}: ${text.slice(0, 300)}\nhttps://t.me/${post}`).catch(() => {}); }
+        S.craftKb.tg[post] = { text: text.slice(0, 6000), date, url: `https://t.me/${post}` };
+        // ссылки на YouTube из поста — в сбор видео (автор сам показывает свой билд/разбор)
+        for (const a of m.querySelectorAll("a[href]")) { const h = a.getAttribute("href") || "", y = h.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/); if (y) (S.craftKb.tgYt ||= {})[y[1]] ||= { ts: now(), post, ch: name }; }
+      }
+      const keep = Object.entries(S.craftKb.tg).filter(([, p]) => tgRelevant(p.text)).sort((a, b) => (b[1].date || 0) - (a[1].date || 0)).slice(0, 150); S.craftKb.tg = Object.fromEntries(keep);
+      (S.craftKb.tgCh ||= {})[name] = now(); // первый проход по новому каналу — без сигналов о старых постах
+    } catch (e) { log(`Telegram ${name}: ${e.message}`); }
+  }
+  await writeJson("craft_kb.json", S.craftKb);
+  return `каналов: ${L(c.telegram).length}, новых постов: ${nTg}`;
+}
 async function collectCraftKb() {
   const c = S.cfg.craftKb; if (!c?.enabled) return "выключено";
   if (S.craftKb.ts && now() - S.craftKb.ts < (c.everyHours || 6) * 3600 && !S.craftKbForce) return "ещё рано";
@@ -2544,22 +2569,7 @@ async function collectCraftKb() {
       } catch (e) { log(`База крафта ${u}: ${e.message}`); }
     }
   }
-  // Telegram-каналы авторов: открытая веб-лента t.me/s/<имя> (без входа)
-  S.craftKb.tg ||= {}; let nTg = 0; const tgFilled = Object.keys(S.craftKb.tg).length > 0;
-  for (const name of c.telegram || []) {
-    try { const html = await http(`https://t.me/s/${encodeURIComponent(name)}`, { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 2 });
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      for (const m of doc.querySelectorAll(".tgme_widget_message[data-post]")) {
-        const post = m.getAttribute("data-post"), text = (m.querySelector(".tgme_widget_message_text")?.innerText || m.querySelector(".tgme_widget_message_text")?.textContent || "").replace(/\s+\n/g, "\n").trim();
-        if (!post || text.length < 40) continue;
-        const dt = m.querySelector("time[datetime]")?.getAttribute("datetime"), date = dt && Date.parse(dt) ? Math.floor(Date.parse(dt) / 1000) : null;
-        if (!tgRelevant(text)) continue; // посты не про игру (жизнь автора, мемы) — не сигнал и не в базу знаний
-        if (!S.craftKb.tg[post]) { nTg++; if (tgFilled) addAlert("craftkb-tg", post, `✈️ Новый пост в Telegram ${name}: «${text.slice(0, 80)}…»`, 9999, { url: `https://t.me/${post}` }); }
-        S.craftKb.tg[post] = { text: text.slice(0, 6000), date, url: `https://t.me/${post}` };
-      }
-      const keep = Object.entries(S.craftKb.tg).filter(([, p]) => tgRelevant(p.text)).sort((a, b) => (b[1].date || 0) - (a[1].date || 0)).slice(0, 150); S.craftKb.tg = Object.fromEntries(keep);
-    } catch (e) { log(`База крафта Telegram ${name}: ${e.message}`); }
-  }
+  const nTg = 0; // Telegram-каналы теперь отдельной задачей «Telegram-каналы» (чаще, чем база крафта)
   // субтитры видео каналов-источников (несколько штук за проход, чтобы не нагружать YouTube)
   const vids = Object.values(S.videos).filter(v => v.kbSrc && v.source === "youtube" && !S.craftKb.videos[v.id]).sort((a, b) => b.published - a.published).slice(0, c.videosPerRun || 4);
   for (const v of vids) {
@@ -6103,7 +6113,8 @@ const JOBS = [
   ["vaal.tools", () => collectVaalTools(), vtEvery],
   ["Автогайды", autoGuidesJob, () => lpCfg().rebuildAll ? 10 : 60],
   ["Стартеры", () => collectStarters(), () => 60],
-  ["Сайт Unstoppable", collectUnstoppableSite, () => watchOn() ? 15 : 30]];
+  ["Сайт Unstoppable", collectUnstoppableSite, () => watchOn() ? 15 : 30],
+  ["Telegram-каналы", collectTelegram, () => watchOn() ? 15 : 60]];
 const due = {};
 async function runJob(name, fn) {
   const st = S.jobs[name] ||= {};
@@ -7577,6 +7588,9 @@ async function start() {
     S.cfg.cfgVersion = 10; await writeJson("config.json", S.cfg);
   }
   if ((S.cfg.cfgVersion || 1) < 11) { S.cfg.cfgVersion = 11; await writeJson("config.json", S.cfg); }
+  if (!S.cfg.srcBaton) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50: канал Батона (pathofexilebota) — Telegram и второй YouTube-канал
+    k.telegram = [...new Set([...(k.telegram || []), "podval_batona"])]; k.channels = [...new Set([...(k.channels || []), "UC_8Snc__m__BwwjN6kTUYiQ"])];
+    S.cfg.srcBaton = 1; await writeJson("config.json", S.cfg); }
   if ((S.cfg.cfgVersion || 1) < 15) { // 2.23: архив лотов — выборка 100 за раз, сбор чаще, лоты копятся неделю
     const m = S.cfg.market; if ((m.sample || 30) < 100) m.sample = 100; if ((m.everyMin || 30) > 15) m.everyMin = 15; if (m.archive == null) m.archive = true; if (!m.archiveDays) m.archiveDays = 7;
     S.cfg.cfgVersion = 15; await writeJson("config.json", S.cfg); }
