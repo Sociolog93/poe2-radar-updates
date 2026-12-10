@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.50.1";
+const APP_VERSION = "2.51.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -971,6 +971,13 @@ const COMBO_DEFS = {};
 const comboId = (topic, key) => `combo:${topic}:${key}`;
 // Один гайд по одному видео или сводный гайд по нескольким видео одного архетипа/механики
 const COMBO_MAX = 10; // сводный гайд — до 10 видео: чем больше авторов сходятся, тем надёжнее
+// Приоритетные авторы — те, чьи видео присылает пользователь: их каналы читаются целиком, а их видео идут первыми среди свежих
+const PRIO_DEF = [{ h: "@Unstoppablebtw", name: "Unstoppable" }, { h: "@poebota", name: "poe bota (Батон)" }, { h: "@XTheFarmerX_POE2", name: "XTheFarmerX" }];
+const prioList = () => (S.cfg.prioAuthors ||= { list: PRIO_DEF.map(x => ({ ...x })) }).list;
+let PRIO_IDS = null, PRIO_TS = 0;
+function prioIds() { if (PRIO_IDS && Date.now() - PRIO_TS < 60000) return PRIO_IDS; const map = S.cfg.youtube?.campChannelIds || {};
+  PRIO_IDS = new Set(prioList().map(x => x.id || (/^UC/.test(x.h || "") ? x.h : map[x.h])).filter(Boolean)); PRIO_TS = Date.now(); return PRIO_IDS; }
+const isPrio = v => !!v && v.source === "youtube" && prioIds().has(v.channelId);
 // Последний большой патч GGG (1.0, контентное обновление): видео после него учитывают все изменения — они главный источник,
 // видео до него — только подсказки. С каждым новым большим патчем граница сдвигается сама.
 // патч PoE 2 с номером версии (1.0.0, 1.1.0…): не анонс, не PoE 1 (3.x, «Path of Exile: …»), не перевод
@@ -978,7 +985,7 @@ const isPoe2Patch = (T, unoff) => !!T && (unoff ? T.unofficial : pnReal(T) && !p
 function lastPatchTs() { const th = Object.values(S.patch?.threads || {}), pick = u => th.filter(T => isPoe2Patch(T, u) && (T.big || T.size > 20000)).reduce((t, T) => Math.max(t, T.ts || 0), 0);
   return pick(false) || pick(true); } // официальный патч-ноут; пока его нет — время раннего перевода
 const postPatch = v => !!v && (v.published || 0) >= lastPatchTs();
-const byPatchThenViews = (a, b) => (postPatch(b) - postPatch(a)) || (views(b) - views(a));
+const byPatchThenViews = (a, b) => (postPatch(b) - postPatch(a)) || (isPrio(b) - isPrio(a)) || (views(b) - views(a));
 async function buildGuide(id) { httpPrio++; try { return await buildGuideInner(id); } finally { httpPrio--; } }
 async function buildGuideInner(id) {
   if (!S.sample) throw new Error("ИИ недоступен в этом окне");
@@ -1016,7 +1023,7 @@ async function buildGuideInner(id) {
     craft: "от 4 до 12 шагов крафта строго по порядку, с тем, какую валюту применить и что проверить после каждого шага" }[topic];
   const lim = (n, min) => Math.max(min, Math.floor(n * share));
   const material = bundles.map((b, i) => `${combo ? `\n===== ВИДЕО №${i + 1} =====\n` : ""}Заголовок: ${b.v.title}
-Автор: ${b.v.channel || "?"} · источник: ${b.v.source} · язык: ${b.v.lang} · просмотров: ${views(b.v)}${pT ? ` · вышло ${new Date((b.v.published || 0) * 1000).toLocaleDateString("ru-RU")} — ${postPatch(b.v) ? "ПОСЛЕ последнего патча (учитывает изменения)" : `ДО патча от ${pDate} (может быть устаревшим)`}` : ""}
+Автор: ${b.v.channel || "?"}${isPrio(b.v) ? " ⭐ (приоритетный автор)" : ""} · источник: ${b.v.source} · язык: ${b.v.lang} · просмотров: ${views(b.v)}${pT ? ` · вышло ${new Date((b.v.published || 0) * 1000).toLocaleDateString("ru-RU")} — ${postPatch(b.v) ? "ПОСЛЕ последнего патча (учитывает изменения)" : `ДО патча от ${pDate} (может быть устаревшим)`}` : ""}
 Описание:
 ${(b.v.description || "").slice(0, lim(5000, 1500)) || "(пусто)"}
 ${b.pobs.map((m, j) => `\nСборка Path of Building${m.url ? " (" + m.url + ")" : ""}:\n${m.pob.summary.slice(0, lim(16000, 6000))}\n`).join("")}${b.pages.map(m => `\nПисьменный гайд / страница «${m.title || m.url}» (${m.url}):\n${m.text.slice(0, lim(24000, 6000))}\n`).join("")}${b.tr ? `\nСубтитры видео (${b.tr.lang}):\n${b.tr.text.slice(0, lim(30000, 6000))}\n` : ""}`).join("\n");
@@ -1027,6 +1034,7 @@ ${b.pobs.map((m, j) => `\nСборка Path of Building${m.url ? " (" + m.url + 
 - В "consensus" перечисли ключевые решения (главное умение и поддержки, восхождение и его порядок, ключевые узлы дерева, обязательные предметы, приоритет характеристик, ${topic === "build" ? "стратегия на кампанию" : "схема и вложения"}) и для каждого — сколько видео из ${vids.length} делают так же (agree) и сколько говорят об этом вообще (of)${pT ? ", причём считай в первую очередь видео после патча" : ""}. Считай честно по материалам.
 - В "trust" оцени, насколько можно доверять сводке: «высокая» — большинство авторов сходятся в ключевых решениях, «средняя» — сходятся частично, «низкая» — мало видео или авторы противоречат; why — коротко почему.
 - В "source_notes" для каждого видео кратко укажи, что из него взято.
+- Видео с пометкой «⭐ приоритетный автор» — от авторов, которым пользователь доверяет: при прочих равных их вариант предпочтительнее, но если большинство свежих видео говорит иначе — опиши оба варианта в conflicts.
 ${pT ? `- АКТУАЛЬНОСТЬ: последний большой патч вышел ${pDate}. Видео после него (${nPost} из ${vids.length}) учитывают изменения — они главный источник. Видео до патча (если они вообще попали в материал) — почти не учитывай: только как подсказку там, где патч точно ничего не менял; при любом расхождении верь видео после патча. Если видео после патча нет или одно — так и напиши в trust и не ставь «высокую».` : ""}` : (pT && !postPatch(vids[0]) ? `
 - Видео вышло ДО последнего большого патча (${pDate}): отметь в начале гайда, что часть сведений может быть устаревшей, и не утверждай уверенно то, что патч мог изменить.` : "");
   const pcSchema = pf.items.length ? `
@@ -2732,6 +2740,8 @@ $("#main").addEventListener("click", async e => {
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
   if (a === "g-arch") { e.preventDefault(); GV.arch = !GV.arch; render(); return; }
+  if (a === "prio-add") { e.preventDefault(); const m = $("#prio-msg"); try { const t = await prioAdd($("#prio-in")?.value); render(); const m2 = $("#prio-msg"); if (m2) m2.textContent = t; } catch (err) { if (m) m.textContent = err.message; } return; }
+  if (a === "prio-del") { e.preventDefault(); prioList().splice(+e.target.dataset.i, 1); PRIO_IDS = null; await writeJson("config.json", S.cfg); render(); return; }
   if (a === "st-cls") { e.preventDefault(); STV.cls = e.target.dataset.v; render(); return; }
   if (a === "st-now") { e.preventDefault(); e.target.textContent = "Собираю… 1–3 минуты"; runJob("Стартеры", () => collectStarters(true)).then(render); return; }
   if (a === "st-share") { e.preventDefault(); const v = e.target.dataset.v, md = startersMd(), msg = t => { const m = $("#st-msg"); if (m) m.textContent = t; };
@@ -3257,7 +3267,7 @@ function archetypes(onlyRu = false) {
     a.nChannels = a.channels.size; a.sources = [...a.sources].sort();
     a.items = Object.entries(a.items).sort((x, y) => y[1] - x[1]).slice(0, 6);
     a.top = a.top.sort((x, y) => y.views - x.views).slice(0, 5);
-    a.ids = (a.ids || []).sort((x, y) => (postPatch(S.videos[y[0]]) - postPatch(S.videos[x[0]])) || (y[1] - x[1])).map(x => x[0]).slice(0, COMBO_MAX); // сначала видео после патча
+    a.ids = (a.ids || []).sort((x, y) => (postPatch(S.videos[y[0]]) - postPatch(S.videos[x[0]])) || (isPrio(S.videos[y[0]]) - isPrio(S.videos[x[0]])) || (y[1] - x[1])).map(x => x[0]).slice(0, COMBO_MAX); // сначала видео после патча, среди них — приоритетных авторов
     delete a.channels; return a;
   }).sort((x, y) => y.score - x.score);
 }
@@ -6351,7 +6361,8 @@ async function autoGuidesJob() {
     const left = rebuildQueue().length; if (!left) { addAlert("guide", "rebuild:" + lpCfg().rebuildAll, `📘 Пересобрал сводные гайды по новым правилам`, 9999, {}); lpCfg().rebuildAll = 0; lpCfg().tidied = 0; await writeJson("config.json", S.cfg); }
     return `пересборка гайдов: готово ${done.length}${done.length ? " — " + done.join(", ") : ""}, осталось ${left}`; }
   const P = lp(), G = P?.guides; if (!G || lpCfg().autoGuides === false) return "выкл";
-  const focus = archetypes().filter(a => L(a.ids).length >= 2 && stFocus().includes(a.cls || ASC_CLASS[a.asc] || S.videos[L(a.ids)[0]]?.cls)).slice(0, 3); // классы в фокусе — первыми
+  const prioA = archetypes().filter(a => L(a.ids).length >= 2 && L(a.ids).some(x => isPrio(S.videos[x]) && postPatch(S.videos[x]))).slice(0, 3); // билды, о которых снимали приоритетные авторы
+  const focus = [...prioA, ...archetypes().filter(a => L(a.ids).length >= 2 && !prioA.includes(a) && stFocus().includes(a.cls || ASC_CLASS[a.asc] || S.videos[L(a.ids)[0]]?.cls)).slice(0, 3)]; // затем классы в фокусе
   const cand = [...focus.map(a => ["build", a.archetype, a.ids, a.score]), ...archetypes().filter(a => L(a.ids).length >= 3 && !focus.includes(a)).slice(0, G.n).map(a => ["build", a.archetype, a.ids, a.score]),
     ...(G.farm ? topicGroups("farm").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.farm).map(g => ["farm", g.key, g.ids, g.score]) : []),
     ...(G.craft ? topicGroups("craft").filter(g => g.key !== "Разное" && L(g.ids).length >= 3).slice(0, G.craft).map(g => ["craft", g.key, g.ids, g.score]) : [])];
@@ -6385,16 +6396,16 @@ function stCandidates() {
   rows = mergeArchRows(rows.filter(v => postPatch(v) || (postBy[v.cls] || 0) < 3).map(v => ({ ...v })));
   for (const v of rows) {
     const c = by[v.cls] ||= {}, a = c[v.archetype] ||= { arch: v.archetype, asc: v.asc || "", skill: v.skill || "", n: 0, starter: 0, ch: new Set(), views: 0, vids: [], variants: v.ascVariants || null };
-    if (v.asc && !a.asc) a.asc = v.asc; a.n++; if (postPatch(v)) { a.post = (a.post || 0) + 1; (a.chPost ||= new Set()).add(v.channel || v.author || ""); } a.ch.add(v.channel || v.author || ""); a.views += v.views || 0; if (ST_RX.test((v.title || "") + " " + (v.titleRu || "") + " " + (v.description || "").slice(0, 400))) a.starter++; a.vids.push(v); }
+    if (v.asc && !a.asc) a.asc = v.asc; a.n++; if (isPrio(v)) a.prio = (a.prio || 0) + 1; if (postPatch(v)) { a.post = (a.post || 0) + 1; (a.chPost ||= new Set()).add(v.channel || v.author || ""); } a.ch.add(v.channel || v.author || ""); a.views += v.views || 0; if (ST_RX.test((v.title || "") + " " + (v.titleRu || "") + " " + (v.description || "").slice(0, 400))) a.starter++; a.vids.push(v); }
   const out = {};
-  for (const cls of CLASSES_10) out[cls] = Object.values(by[cls] || {}).map(a => ({ arch: a.arch, asc: a.asc, skill: a.skill, ...(a.variants ? { ascUnknown: "восхождение не указано; это умение играют через " + a.variants.join(" и ") } : {}), videos: a.n, afterPatch: a.post || 0, authorsAfterPatch: a.chPost?.size || 0, starterVideos: a.starter, authors: a.ch.size, views: a.views,
+  for (const cls of CLASSES_10) out[cls] = Object.values(by[cls] || {}).map(a => ({ arch: a.arch, asc: a.asc, skill: a.skill, ...(a.variants ? { ascUnknown: "восхождение не указано; это умение играют через " + a.variants.join(" и ") } : {}), videos: a.n, prioAuthors: a.prio || 0, afterPatch: a.post || 0, authorsAfterPatch: a.chPost?.size || 0, starterVideos: a.starter, authors: a.ch.size, views: a.views,
     titles: a.vids.sort((x, y) => (y.views || 0) - (x.views || 0)).slice(0, 4).map(v => (v.titleRu || v.title || "").slice(0, 110)), ids: stPickIds(a.vids) }))
     .sort((x, y) => (y.authorsAfterPatch * 4 + y.afterPatch * 2 + y.starterVideos * 2 + y.authors + y.videos * 0.5) - (x.authorsAfterPatch * 4 + x.afterPatch * 2 + x.starterVideos * 2 + x.authors + x.videos * 0.5)).slice(0, stFocus().includes(cls) ? 16 : 12);
   return out;
 }
 // для сводного гайда: сначала стартерные видео и разные авторы, потом по просмотрам — до 10 видео
 function stPickIds(vids) { const seen = new Set(), out = [];
-  const ord = [...vids].sort((x, y) => (postPatch(y) - postPatch(x)) || (ST_RX.test(y.title || "") - ST_RX.test(x.title || "")) || ((y.views || 0) - (x.views || 0)));
+  const ord = [...vids].sort((x, y) => (postPatch(y) - postPatch(x)) || (isPrio(y) - isPrio(x)) || (ST_RX.test(y.title || "") - ST_RX.test(x.title || "")) || ((y.views || 0) - (x.views || 0)));
   for (const v of ord) { const ch = v.channel || v.author || v.id; if (seen.has(ch)) continue; seen.add(ch); out.push(v.id); }
   for (const v of ord) if (!out.includes(v.id)) out.push(v.id);
   return out.slice(0, COMBO_MAX); }
@@ -6415,6 +6426,7 @@ ${LEAGUE_RESET_RULE}
 - кандидаты «X — обзор класса» — это обзоры нового класса, а не один билд: можешь взять из их названий конкретное умение как стартер (arch тогда ставь этого обзора, а в name — умение), но confidence не выше «средней», пока нет отдельных видео-билдов;
 - сверяй с изменениями патча 1.0: ослабленное умение или восхождение — ниже или выкинуть, усиленное — выше; если про билд в патче ничего нет, так и пиши;
 - АКТУАЛЬНОСТЬ ВАЖНЕЕ ВСЕГО: последний большой патч вышел ${lastPatchTs() ? new Date(lastPatchTs() * 1000).toLocaleDateString("ru-RU") : "—"}. afterPatch / authorsAfterPatch — видео и авторы ПОСЛЕ патча: только они учитывают изменения, это главный сигнал. Видео до патча почти не учитываются (они не знают изменений): по классам со свежими видео их уже отфильтровали; если у кандидата afterPatch = 0, ставь не выше tier B и уверенность «низкая», а если патч его ослабил — убирай;
+- prioAuthors — видео от авторов, которым мы доверяем больше всего (Unstoppable, Батон и др.): это сильный плюс к надёжности;
 - starterVideos — сколько видео прямо называют это стартером; authors — сколько разных авторов всего;
 - confidence: «высокая» — несколько авторов ПОСЛЕ патча, явные стартерные видео и нет нерфа; «средняя» — мало авторов или неясно с патчем; «низкая» — догадка по 1 видео или новый класс без проверок;
 - если по классу надёжных кандидатов меньше 5 — дай сколько есть и прямо скажи это в note класса, не добивай выдумками;
@@ -6452,6 +6464,27 @@ function startersHtml() {
       ${L(x.ids).length ? `<ul class="v sm">${L(x.ids).slice(0, 3).map(id => S.videos[id] ? `<li><a href="${esc(safeUrl(S.videos[id].url))}" target="_blank" rel="noopener">${esc(S.videos[id].titleRu || S.videos[id].title)}</a> ${gBtn(id)}</li>` : "").join("")}</ul>` : ""}
       ${x.arch && L(x.ids).length >= 2 ? comboBtn("build", x.arch, x.ids) : ""}</div>`).join("")}</div>
     <p class="sm">${S.sample ? `<a href="#" data-act="st-now">обновить сейчас</a> · ` : ""}<a href="#" data-act="st-share" data-v="friend">📤 другу</a> · <a href="#" data-act="st-share" data-v="copy">скопировать</a> · <a href="#" data-act="st-share" data-v="file">в файл (.md)</a> <span id="st-msg" class="muted"></span></p></div>`;
+}
+function prioHtml() {
+  return `<div class="card" style="margin-bottom:12px"><h3>⭐ Приоритетные авторы</h3><p class="muted sm">Их каналы радар читает целиком, а в сводных гайдах, стартерах и автогайдах их свежие видео идут первыми. Добавить: вставьте ссылку на любое видео автора, на канал или @имя.</p>
+    <div class="row" style="flex-wrap:wrap;gap:6px">${prioList().map((x, i) => `<span class="tag">${esc(x.name || x.h || x.id)} <a href="#" data-act="prio-del" data-i="${i}" title="убрать">✕</a></span>`).join("")}</div>
+    <div class="row" style="margin-top:8px"><input id="prio-in" placeholder="https://youtu.be/… или @канал" style="flex:1"><button class="btn" data-act="prio-add">Добавить</button></div><span id="prio-msg" class="muted sm"></span></div>`;
+}
+async function prioAdd(raw) {
+  raw = String(raw || "").trim(); if (!raw) throw new Error("вставьте ссылку");
+  const key = S.cfg.youtube?.apiKey, API = "https://www.googleapis.com/youtube/v3/";
+  const vid = raw.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/)?.[1], uc = raw.match(/\b(UC[\w-]{22})\b/)?.[1], h = raw.match(/@([\w.\-]{3,})/)?.[1];
+  let item = null;
+  if (vid) { if (!key) throw new Error("нужен ключ YouTube API (Настройки), чтобы узнать автора по видео — или вставьте @имя канала");
+    const r = await http(API + "videos?" + new URLSearchParams({ part: "snippet", id: vid, key }), { minGap: 0.3, priority: true }); const sn = r.items?.[0]?.snippet; if (!sn) throw new Error("видео не найдено");
+    item = { id: sn.channelId, name: sn.channelTitle }; }
+  else if (uc) item = { id: uc, name: uc };
+  else if (h) item = { h: "@" + h, name: "@" + h };
+  else throw new Error("не похоже на ссылку YouTube");
+  const L0 = prioList(); if (L0.some(x => (item.id && x.id === item.id) || (item.h && x.h === item.h) || (item.id && (S.cfg.youtube?.campChannelIds || {})[x.h] === item.id))) return `${item.name} уже в списке`;
+  L0.push(item); const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); k.channels = [...new Set([...L(k.channels), item.id || item.h])];
+  PRIO_IDS = null; S.topicDue.youtube = 0; due["YouTube"] = 0; await writeJson("config.json", S.cfg);
+  return `добавлен: ${item.name} — его видео подтянутся при ближайшем сборе YouTube`;
 }
 function leaguePlanHtml() {
   const ph = lpPhase(), c = lpCfg();
@@ -7049,8 +7082,8 @@ const VIEWS = {
     const arch = Object.keys(S.guides).filter(id => S.guides[id].archived);
     const ids = Object.keys(S.guides).filter(id => GV.arch ? S.guides[id].archived : !S.guides[id].archived).sort((a, b) => S.guides[b].ts - S.guides[a].ts);
     const archBar = arch.length || GV.arch ? `<p class="muted sm">${GV.arch ? `Архив: ${arch.length} гайдов — дубли объединённых билдов и гайды по видео до патча. <a href="#" data-act="g-arch">к актуальным гайдам</a>` : `В архиве ${arch.length} устаревших гайдов (дубли и сделанные по видео до патча). <a href="#" data-act="g-arch">показать архив</a>`}</p>` : "";
-    if (!ids.length) return bpCardHtml() + (S.sample ? '<div class="empty">Разборов пока нет. Нажмите «Разбор» у любого видео на вкладках «Билды», «Фарм», «Крафт», «Горячие видео» или «Все видео»: Claude составит пошаговый гайд на русском.</div>' : '<div class="empty">Гайдов пока нет. Их можно получить от друга: «Настройки» → «Обмен с друзьями» → «Импорт».</div>');
-    return bpCardHtml() + archBar + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
+    if (!ids.length) return prioHtml() + bpCardHtml() + archBar + (S.sample ? '<div class="empty">Разборов пока нет. Нажмите «Разбор» у любого видео на вкладках «Билды», «Фарм», «Крафт», «Горячие видео» или «Все видео»: Claude составит пошаговый гайд на русском.</div>' : '<div class="empty">Гайдов пока нет. Их можно получить от друга: «Настройки» → «Обмен с друзьями» → «Импорт».</div>');
+    return prioHtml() + bpCardHtml() + archBar + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
       const tp = S.guides[id].topic || "build", isC = S.guides[id].combo, sub = isC ? `сводный · ${L(S.guides[id].videoIds).length} видео · ${S.guides[id].key}` : tp === "farm" ? d.mechanic : tp === "craft" ? [d.target, d.method].filter(Boolean).join(" · ") : [d.class, d.ascendancy, d.main_skill].filter(Boolean).join(" · ");
       return `<div class="card"><span class="tag">${esc(TOPIC_RU[tp])}</span>${isC ? '<span class="tag tr">сводный</span>' : ""}${S.guides[id].imported ? '<span class="tag new">от друга</span>' : ""}${S.guides[id].archived ? `<span class="tag">архив: ${esc(S.guides[id].archived)}</span>` : ""}<h3>${esc(d.title_ru || (isC ? S.guides[id].key : v.title) || id)}</h3><p class="muted">${esc(sub || "")}</p>
         <p>${esc((d.summary || "").slice(0, 220))}</p><div class="row"><button class="btn pri" data-guide="${esc(id)}">Открыть гайд</button><span class="muted">${ago(S.guides[id].ts)} назад</span></div></div>`; }).join("")}</div>`;
@@ -7591,6 +7624,8 @@ async function start() {
   if (!S.cfg.srcBaton) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50: канал Батона (pathofexilebota) — Telegram и второй YouTube-канал
     k.telegram = [...new Set([...(k.telegram || []), "podval_batona"])]; k.channels = [...new Set([...(k.channels || []), "UC_8Snc__m__BwwjN6kTUYiQ"])];
     S.cfg.srcBaton = 1; await writeJson("config.json", S.cfg); }
+  { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb), want = prioList().map(x => x.id || x.h).filter(Boolean); // каналы приоритетных авторов всегда читаются целиком
+    const add = want.filter(h => !L(k.channels).includes(h)); if (add.length) { k.channels = [...L(k.channels), ...add]; S.topicDue.youtube = 0; await writeJson("config.json", S.cfg); } }
   if (!S.cfg.srcBaton2) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50.1: основной YouTube Батона — @poebota (гайды)
     k.channels = [...new Set([...(k.channels || []), "@poebota"])]; S.cfg.srcBaton2 = 1; S.topicDue.youtube = 0; await writeJson("config.json", S.cfg); }
   if ((S.cfg.cfgVersion || 1) < 15) { // 2.23: архив лотов — выборка 100 за раз, сбор чаще, лоты копятся неделю
