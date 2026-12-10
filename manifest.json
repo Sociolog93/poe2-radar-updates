@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.50.0",
+  "version": "2.50.1",
   "date": "2026-12-10",
-  "notes": "Канал Батона (pathofexilebota): Telegram и YouTube; Telegram-каналы проверяются каждые 15 мин с уведомлениями; видео по ссылкам из постов попадают в сбор и разбор",
-  "sha256": "a94d5cdc0d4dc166cdd5add9d30b2d028d27b2b5a0d39a84f5906022e08b6805",
+  "notes": "Основной YouTube-канал Батона @poebota: гайды и видео в сборе, субтитры в базе знаний",
+  "sha256": "1eeb9730c90eb0a3806b320444491ccdfcbee34697e2f6cf5aff60f9cfc632e7",
   "file": "index.html"
  },
- "signature": "de26adf17efaf3c3a33907859c034b2fdadc661ec5d0f0e31e586ffd4fffd18a74888063472b1c8c3a8b8a82e879fe3601b289e62c3b2478551eeabde27f3316",
+ "signature": "3efb194dee52156be440d7ba7ba688843a954d6211efe68f5a41ba4047a276e74f540027c14ae1f16a100ba70632f28d229e29dbf22104b2ad9260133906690d",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
