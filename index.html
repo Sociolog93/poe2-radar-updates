@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.52.2";
+const APP_VERSION = "2.52.3";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -983,6 +983,9 @@ const comboId = (topic, key) => `combo:${topic}:${key}`;
 const COMBO_MAX = 10; // сводный гайд — до 10 видео: чем больше авторов сходятся, тем надёжнее
 // Приоритетные авторы — те, чьи видео присылает пользователь: их каналы читаются целиком, а их видео идут первыми среди свежих
 const PRIO_DEF = [{ h: "@Unstoppablebtw", name: "Unstoppable" }, { h: "@poebota", name: "poe bota (Батон)" }, { h: "@XTheFarmerX_POE2", name: "XTheFarmerX" }];
+// 2.52.3: каналы, которые пользователь попросил отслеживать в приоритете
+const PRIO_ADD_1 = [{ h: "@AgroMorphHighlights", name: "AgroMorph Highlights" }, { h: "@madarapoe", name: "madarapoe" }, { h: "@Fubgun", name: "Fubgun" },
+  { h: "@Ruetoo0023", name: "Ruetoo" }, { h: "@jungroan", name: "jungroan" }, { h: "@DimL-s8m", name: "DimL" }, { h: "@TheLxstRxnin", name: "TheLxstRxnin" }];
 const prioList = () => (S.cfg.prioAuthors ||= { list: PRIO_DEF.map(x => ({ ...x })) }).list;
 let PRIO_IDS = null, PRIO_TS = 0;
 function prioIds() { if (PRIO_IDS && Date.now() - PRIO_TS < 60000) return PRIO_IDS; const map = S.cfg.youtube?.campChannelIds || {};
@@ -7734,6 +7737,7 @@ async function start() {
   if (!S.cfg.srcBaton) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50: канал Батона (pathofexilebota) — Telegram и второй YouTube-канал
     k.telegram = [...new Set([...(k.telegram || []), "podval_batona"])]; k.channels = [...new Set([...(k.channels || []), "UC_8Snc__m__BwwjN6kTUYiQ"])];
     S.cfg.srcBaton = 1; await writeJson("config.json", S.cfg); }
+  if (!S.cfg.prioAdd1) { const PL = prioList(); for (const x of PRIO_ADD_1) if (!PL.some(y => (y.h || "").toLowerCase() === x.h.toLowerCase())) PL.push({ ...x }); S.cfg.prioAdd1 = 1; PRIO_IDS = null; }
   { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb), want = prioList().map(x => x.id || x.h).filter(Boolean); // каналы приоритетных авторов всегда читаются целиком
     const add = want.filter(h => !L(k.channels).includes(h)); if (add.length) { k.channels = [...L(k.channels), ...add]; S.topicDue.youtube = 0; await writeJson("config.json", S.cfg); } }
   if (!S.cfg.srcBaton2) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50.1: основной YouTube Батона — @poebota (гайды)
