@@ -27,8 +27,8 @@ h1{font:700 22px/1.05 Cinzel,serif;margin:0;letter-spacing:.02em}h1 b{color:var(
 nav{display:flex;gap:2px;flex-wrap:wrap}
 nav button,.btn{font:inherit;min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid transparent;background:none;color:var(--muted);cursor:pointer}
 nav button.on{color:var(--ink);border-color:var(--acc)}
-#navwrap{display:flex;flex-direction:column;gap:2px;flex:1 1 640px}
-#secs button{font-weight:600;color:var(--ink);padding:6px 11px}#secs button.on{background:var(--panel)}
+#navwrap{display:flex;flex-direction:column;gap:2px;flex:1 1 820px}#secs{flex-wrap:nowrap;overflow-x:auto}
+#secs button{font-weight:600;color:var(--ink);padding:6px 10px;white-space:nowrap;flex:none}#secs button.on{background:var(--panel)}
 #tabs{border-top:1px solid var(--line);padding-top:2px}#tabs button{min-height:32px;padding:3px 11px;font-size:14px}#tabs:not(:has(button:not([hidden]))){display:none}
 details.info{display:inline}details.info>summary{display:inline;cursor:pointer;list-style:none}details.info>summary::-webkit-details-marker{display:none}
 details.info>summary .ib{color:var(--acc);font-size:12px;margin-left:4px;white-space:nowrap}details.info[open]>summary .ib{display:none}
@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.52.0";
+const APP_VERSION = "2.52.2";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -6933,8 +6933,9 @@ const VIEWS = {
     const cG = `<div class="card"><h3>📘 Свежие гайды</h3>${gs.length ? `<ul class="hl">${gs.map(([id, g]) => `<li><a href="#" data-guide="${esc(id)}">${esc(g.data?.title_ru || g.data?.title || id.replace(/^combo:\w+:/, "Сводный: "))}</a> <span class="muted sm">${g.combo ? `сводный · ${L(g.videoIds).length} видео · ` : ""}${ago(g.ts)} назад</span></li>`).join("")}</ul>` : '<p class="muted sm">Гайдов пока нет.</p>'}${more("guides", "все гайды")}</div>`;
     const arch = archetypes().slice(0, 6);
     const cB = `<div class="card"><h3>⚔️ Билды в тренде</h3>${arch.length ? `<ul class="hl">${arch.map(a => `<li>${esc(a.archetype)} ${a.isNew ? '<span class="tag new">новый</span>' : ""}<span class="muted sm"> · за 24ч: ${a.n24} · авторов: ${a.nChannels}</span></li>`).join("")}</ul>` : '<p class="muted sm">Данных пока нет.</p>'}${more("builds", "все билды")}</div>`;
-    const mv = priceMovers(8);
-    const cP = `<div class="card"><h3>💰 Цены: заметные изменения</h3>${mv.length ? `<ul class="hl">${mv.map(x => `<li>${esc(x.name)} ${pct(x.pct)} <span class="muted sm">${esc(x.basis)}</span></li>`).join("")}</ul>` : '<p class="muted sm">Пока нет данных об изменениях (нужны сутки работы в лиге).</p>'}${more("prices", "все цены")}</div>`;
+    // всплески в тысячи процентов — это не рынок, а скачок после смены лиги или единичный лот: на главной их не показываем
+    const mv = priceMovers(60).filter(x => Math.abs(x.pct) <= 500).slice(0, 8);
+    const cP = `<div class="card"><h3>💰 Цены: заметные изменения</h3>${mv.length ? `<ul class="hl">${mv.map(x => { const ru = ruName(x.name); return `<li>${esc(ru || x.name)} ${pct(x.pct)} <span class="muted sm">${esc(x.basis)}</span>${ru && ru !== x.name ? `<br><span class="muted sm">${esc(x.name)}</span>` : ""}</li>`; }).join("")}</ul>` : '<p class="muted sm">Пока нет данных об изменениях (нужны сутки работы в лиге).</p>'}${more("prices", "все цены")}</div>`;
     const snN = Object.values(UN().pages).reduce((a, p) => a + (p.snipe ? unRows(p).length : 0), 0);
     const cS = snN ? `<div class="card"><h3>🎯 Снайп баз</h3><p class="sm">${snN} готовых поисков от Unstoppable: белые, образцовые и синие базы.</p>${more("market", "открыть снайп", ' data-mksnipe="1"')}</div>` : "";
     return leaguePlanHtml() + watchHtml() + `<div class="home-grid">${cAl}${cSt}${cG}${cB}${cP}${cS}</div>`;
@@ -7185,7 +7186,8 @@ const SECTIONS = [
   ["home", "🏠 Сводка", ["home"]],
   ["build", "⚔️ Билды", ["start", "builds", "guides", "hot", "videos", "camp"]],
   ["eco", "💰 Экономика", ["prices", "market", "eco", "trade", "pc"]],
-  ["craft", "🔨 Крафт", ["craft", "farm", "rxb", "loot"]],
+  ["craft", "🔨 Крафт", ["craft"]],
+  ["map", "🗺️ Маппинг", ["farm", "rxb", "loot"]],
   ["news", "📰 Новости", ["patch", "tree", "news", "alerts"]],
   ["me", "📊 Статистика", ["stats", "mychar"]],
   ["svc", "⚙️", ["settings", "help", "log"]]];
