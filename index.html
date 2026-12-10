@@ -125,7 +125,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.48.0";
+const APP_VERSION = "2.49.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2974,7 +2974,47 @@ function marketBandPanel(data) {
       ${stale ? `<br><b>Данные ниже собраны при других порогах (${bandText(d.band, cheap)})</b> — нажмите «Сохранить и обновить класс».` : ""}</p></details>`;
 }
 const mkVal = x => x.valE == null && x.valC == null ? "—" : `<span class="${x.vq != null && x.vq >= 1.25 ? "up" : ""}">${x.valE != null ? +x.valE.toFixed(2) : "—"}</span> / ${x.valC != null ? +x.valC.toFixed(2) : "—"}`;
-function marketView() {
+// ---------- Сайт Unstoppable: новые страницы и бесплатные трейд-ссылки для снайпа баз ----------
+// Карта сайта (sitemap.xml) отдаёт все страницы с датой изменения: новые и изменённые разбираем, трейд-ссылки собираем.
+const UN_SITE = "https://unstoppablepoe.com", UN_SNIPE_RX = /снайп|snipe|трейд-ссылк|ссылк[иа] (на|для) трейд|ссылки для поиска|white bases|белы[ех] баз|синих баз|синие базы/i;
+const UN = () => S.unst ||= { ts: 0, pages: {} };
+function unTradeLinks(doc) {
+  const out = [];
+  for (const a of doc.querySelectorAll("a[href]")) { const h = a.getAttribute("href") || ""; if (!/(pathofexile\.com)?\/trade2?\/(search|exchange)\//i.test(h) || (/^https?:/i.test(h) && !/pathofexile\.com/i.test(h))) continue;
+    const row = a.closest("tr, li, p, div"), sec = (() => { let el = a; while (el && el !== doc.body) { let p = el.previousElementSibling; while (p) { if (/^H[1-4]$/.test(p.tagName)) return p.textContent.trim(); p = p.previousElementSibling; } el = el.parentElement; } return ""; })();
+    const name = (a.textContent || "").trim() || (row?.textContent || "").trim().slice(0, 80);
+    out.push({ name: name.slice(0, 120), href: safeUrl(h.startsWith("http") ? h : "https://www.pathofexile.com" + h), row: (row?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200), sec: sec.slice(0, 80) }); }
+  return out;
+}
+async function collectUnstoppableSite() {
+  const X = UN(), first = !X.ts;
+  const xml = await http(UN_SITE + "/sitemap.xml", { text: true, ua: BROWSER_UA, minGap: 2 });
+  const doc = new DOMParser().parseFromString(xml, "text/xml"), urls = [...doc.querySelectorAll("url")].map(u => ({ loc: u.querySelector("loc")?.textContent?.trim(), mod: u.querySelector("lastmod")?.textContent?.trim() || "" })).filter(u => u.loc && !/\/en\//.test(u.loc));
+  let nNew = 0, nSnipe = 0;
+  for (const u of urls) { const P = X.pages[u.loc]; if (P && P.mod === u.mod && P.checked) continue;
+    try { const html = await http(u.loc, { text: true, ua: BROWSER_UA, minGap: 2 }), d = new DOMParser().parseFromString(html, "text/html");
+      const title = (d.querySelector("h1")?.textContent || d.title || u.loc).replace(/\s+/g, " ").trim(), links = unTradeLinks(d), text = (d.body?.textContent || "").slice(0, 20000);
+      const snipe = links.length >= 5 || (links.length && UN_SNIPE_RX.test(title + " " + text));
+      const was = X.pages[u.loc]; X.pages[u.loc] = { url: u.loc, mod: u.mod, title, first: was?.first || now(), checked: now(), links: snipe ? links : [], nLinks: links.length, snipe };
+      if (!was && !first) { nNew++; const msg = snipe ? `🎯 Unstoppable выложил трейд-ссылки для снайпа: «${title}» — ${links.length} ссылок` : `🆕 Новая страница на сайте Unstoppable: «${title}»`;
+        addAlert("unst", u.loc, msg, 9999, { url: u.loc }); notify(`${msg}\n${u.loc}`, { group: snipe }).catch(() => {}); }
+      else if (snipe && was && !was.snipe && !first) { const msg = `🎯 На странице Unstoppable «${title}» появились трейд-ссылки для снайпа: ${links.length}`; addAlert("unst", u.loc + ":snipe", msg, 9999, { url: u.loc }); notify(msg, { group: true }).catch(() => {}); }
+      if (snipe) nSnipe++; }
+    catch (e) { if (/лимит|HTTP 429|HTTP 5\d\d/.test(e.message)) break; log(`Unstoppable: ${u.loc} — ${e.message}`); } }
+  X.ts = now(); await writeJson("unstoppable_site.json", X);
+  return `страниц: ${urls.length}${nNew ? `, новых: ${nNew}` : ""}${nSnipe ? `, со ссылками для снайпа: ${nSnipe}` : ""}`;
+}
+const UNV = { open: {} };
+function unSnipeHtml() {
+  const pages = Object.values(UN().pages).filter(p => p.snipe && L(p.links).length).sort((a, b) => (b.first || 0) - (a.first || 0));
+  if (!pages.length) return `<div class="card sm" style="margin-bottom:12px;padding:8px 14px">🎯 Снайп баз (Unstoppable): бесплатные трейд-ссылки для снайпа белых и синих баз автор обещал выложить на сайте — радар проверяет сайт ${watchOn() ? "каждые 15 мин" : "каждые полчаса"} и пришлёт сигнал, как только они появятся.${UN().ts ? ` Последняя проверка ${ago(UN().ts)} назад.` : ""}</div>`;
+  return `<div class="card" style="margin-bottom:12px"><h3>🎯 Снайп баз — трейд-ссылки Unstoppable</h3><p class="muted sm">Готовые поиски на сайте трейда от автора канала Unstoppable: открываются кликом. Цена и смысл покупки — на ваше усмотрение; на старте лиги цены быстро меняются.</p>
+    ${pages.map(p => { const sec = {}; for (const l of p.links) (sec[l.sec || "Ссылки"] ||= []).push(l);
+      return `<details ${UNV.open[p.url] !== false ? "open" : ""} data-unp="${esc(p.url)}"><summary><b>${esc(p.title)}</b> <span class="muted sm">· ${p.links.length} ссылок · <a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">страница</a></span></summary>
+        ${Object.entries(sec).map(([h, ls]) => `<h4 style="margin:8px 0 4px">${esc(h)}</h4><div class="row" style="flex-wrap:wrap;gap:6px">${ls.map(l => `<a class="gbtn" href="${esc(l.href)}" target="_blank" rel="noopener" title="${esc(l.row)}">${esc(l.name)}</a>`).join("")}</div>`).join("")}</details>`; }).join("")}</div>`;
+}
+const marketView = () => unSnipeHtml() + marketViewInner(); // снайп-ссылки сверху на всех видах рынка
+function marketViewInner() {
   const m = S.cfg.market, lg = S.leagueId, data = S.market[lg] || {};
   if (!viewRars(MK.cls).includes(MK.rar)) MK.rar = rarOf(MK.cls)[0];
   const dd = data[MK.cls], oldOrEmpty = !dd || now() - (dd.ts || 0) > MK_STALE || (MK.rar === "magic" && dd.magic && !dd.magic.auto && !(dd.magic.E || []).length) || (MK.rar === "rare" && Array.isArray(dd.E) && !dd.auto && !dd.E.length);
@@ -3370,7 +3410,7 @@ const PF = { cat: "all", q: "", key: "ch24", dir: "desc", minVal: "", minList: "
 // Группы сигналов: каждую можно выключить на вкладке «Сигналы» (выключенная не попадает в список и не шлёт уведомлений)
 const ALERT_GROUPS = [["build", "Билды и горячие видео", ["trend", "new", "hot"]], ["price", "Цены", ["price"]], ["trade", "Вотчлист торговли", ["trade"]],
   ["metacraft", "Метовые крафты", ["metacraft"]], ["kb", "Гайды и видео по крафту", ["craftkb", "craftkb-upd", "craftkb-vid"]], ["tg", "Посты Telegram-каналов", ["craftkb-tg"]],
-  ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]], ["new10", "Новинки 1.0 на poe2db", ["newitems"]], ["vt", "vaal.tools: превью и находки", ["vaaltools"]]];
+  ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]], ["new10", "Новинки 1.0 на poe2db", ["newitems"]], ["vt", "vaal.tools: превью и находки", ["vaaltools"]], ["unst", "Сайт Unstoppable: новые страницы и снайп", ["unst"]], ["guide", "Автогайды и стартеры", ["guide"]], ["league", "Новая лига", ["league"]]];
 const alertGroup = kind => (ALERT_GROUPS.find(g => g[2].includes(kind)) || [kind])[0];
 const alertOff = kind => !!S.cfg.alertsOff?.[alertGroup(kind)];
 // пост Telegram по теме: нужно хотя бы 2 игровых/крафтовых слова (русских или английских)
@@ -5011,7 +5051,9 @@ function pnSections(text) {
 // поэтому такие записи помечены «неофициально», а как только выйдет патч-ноут GGG той же версии — в базе знаний он их заменяет.
 const PN_EARLY_DEF = [
   { id: "early:poe2db:1.0.0", url: "https://poe2db.tw/us/Version_1.0.0", title: "1.0.0 — перевод китайского патч-ноута (poe2db)", author: "poe2db (перевод с китайского)", ver: "1.0.0", analyze: true },
-  { id: "early:unstoppable:1.0.0", url: "https://unstoppablepoe.com/news/patch-1-0-0/", title: "Патч 1.0.0 — русский перевод (Unstoppable)", author: "Unstoppable (перевод с китайского)", ver: "1.0.0", ru: true }];
+  { id: "early:unstoppable:1.0.0", url: "https://unstoppablepoe.com/news/patch-1-0-0/", title: "Патч 1.0.0 — русский перевод (Unstoppable)", author: "Unstoppable (перевод с китайского)", ver: "1.0.0", ru: true },
+  // перевод уже официального патч-ноута — нужен и после выхода официального (пока у GGG нет русской версии)
+  { id: "early:unstoppable:1.0.0-official", url: "https://unstoppablepoe.com/news/patch-1-0-0-official/", title: "Патч 1.0.0 — русский перевод официального патч-ноута (Unstoppable)", author: "Unstoppable (перевод официального)", ver: "1.0.0", ru: true, afterOfficial: true }];
 function pnMainText(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll("script,style,noscript,nav,header,footer,aside,form,iframe,svg,.navbar,.sidebar,.comments,#comments").forEach(n => n.remove());
@@ -5026,7 +5068,7 @@ async function collectEarlyPatchNotes(first) {
   const list = [...PN_EARLY_DEF, ...(c.earlyExtra || [])]; let nNew = 0, nUpd = 0;
   for (const e of list) {
     // официальный патч-ноут этой версии уже есть — неофициальный больше не нужен
-    if (Object.values(S.patch.threads).some(t => pnReal(t) && !pnIsPointer(t) && new RegExp("\\b" + e.ver.replace(/\.0$/, "").replace(/\./g, "\\.") + "(\\.0)?\\b").test(t.title) && t.big)) continue;
+    if (!e.afterOfficial && Object.values(S.patch.threads).some(t => pnReal(t) && !pnIsPointer(t) && new RegExp("\\b" + e.ver.replace(/\.0$/, "").replace(/\./g, "\\.") + "(\\.0)?\\b").test(t.title) && t.big)) continue;
     try {
       const html = await http(e.url, { text: true, ua: BROWSER_UA, minGap: 2 }), text = pnMainText(html);
       if (text.length < 3000) continue; // страницы ещё нет или заглушка
@@ -6060,7 +6102,8 @@ const JOBS = [
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
   ["vaal.tools", () => collectVaalTools(), vtEvery],
   ["Автогайды", autoGuidesJob, () => lpCfg().rebuildAll ? 10 : 60],
-  ["Стартеры", () => collectStarters(), () => 60]];
+  ["Стартеры", () => collectStarters(), () => 60],
+  ["Сайт Unstoppable", collectUnstoppableSite, () => watchOn() ? 15 : 30]];
 const due = {};
 async function runJob(name, fn) {
   const st = S.jobs[name] ||= {};
@@ -7551,6 +7594,7 @@ async function start() {
   S.baseCat = await readJson("base_catalog.json", { ts: 0, cls: {} }); S.baseCat.cls ||= {};
   S.newItems = await readJson("new_items.json", null) || { ts: 0, list: {}, pages: {}, bases: {} };
   S.starters = await readJson("starters.json", null) || { ts: 0, data: null, sig: "" };
+  S.unst = await readJson("unstoppable_site.json", null) || { ts: 0, pages: {} };
   if (!S.cfg.rules247) { S.cfg.rules247 = 1; lpCfg().rebuildAll = now(); S.starters.v = 0; S.starters.ts = 0; writeJson("config.json", S.cfg).catch(() => {}); } // новые правила (слияние билдов, только видео после патча) — пересобрать всё один раз
   for (const x of Object.values(S.newItems.list || {})) if (x.data) niFix(x.data); // английский текст с «русской» страницы poe2db не считаем переводом
   S.vt = await readJson("vaal_tools.json", null) || { items: {}, pages: {}, reviews: [], ts: 0 };
