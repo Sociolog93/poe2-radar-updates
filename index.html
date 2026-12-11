@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.54.2";
+const APP_VERSION = "2.54.3";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -994,6 +994,9 @@ const isPrio = v => !!v && v.source === "youtube" && prioIds().has(v.channelId);
 // Последний большой патч GGG (1.0, контентное обновление): видео после него учитывают все изменения — они главный источник,
 // видео до него — только подсказки. С каждым новым большим патчем граница сдвигается сама.
 // патч PoE 2 с номером версии (1.0.0, 1.1.0…): не анонс, не PoE 1 (3.x, «Path of Exile: …»), не перевод
+// темы о Path of Exile 1 (3.x) с общего форума GGG: храним для истории, но без сигналов, уведомлений и ИИ-разбора
+const PN_POE1 = /\b3\.\d+\.\d+[a-z]?\b|Path of Exile:(?!\s*2)|Path of Exile 1\b|\bPoE ?1\b/i;
+const isPoe1Thread = T => !!T && PN_POE1.test(T.title || "") && !/Path of Exile 2|\bPoE ?2\b/i.test(T.title || "");
 const isPoe2Patch = (T, unoff) => !!T && (unoff ? T.unofficial : pnReal(T) && !pnIsPointer(T) && !T.ru) && /\b[0-2]\.\d+\.\d+[a-z]?\b/.test(T.title || "") && !/\b3\.\d+\.\d+|Path of Exile:(?!\s*2)|Path of Exile 1\b/i.test(T.title || "");
 function lastPatchTs() { const th = Object.values(S.patch?.threads || {}), pick = u => th.filter(T => isPoe2Patch(T, u) && (T.big || T.size > 20000)).reduce((t, T) => Math.max(t, T.ts || 0), 0);
   return pick(false) || pick(true); } // официальный патч-ноут; пока его нет — время раннего перевода
@@ -5233,6 +5236,7 @@ async function collectPatchNotes() {
       if (!old) {
         nNew++; S.patch.threads[t.id] = { id: t.id, title: t.title, url, forum: t.forumName, author: p.author || t.author, ts: p.ts || t.ts || now(), first: now(), hash, text: p.text, size: p.text.length, big: PN_BIG.test(t.title) || p.text.length > 20000 };
         if (pnIsPointer(S.patch.threads[t.id])) S.patch.threads[t.id].pointer = true;
+        else if (isPoe1Thread(S.patch.threads[t.id])) S.patch.threads[t.id].poe1 = true;
         else if (!first) { const big = S.patch.threads[t.id].big, msg = `${big ? "🚨" : "📜"} GGG: «${t.title}»${big ? " — большой патч-ноут" : ""}`;
           addAlert("patch", t.id, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: big }).catch(() => {}); if (c.autoAnalyze !== false && S.sample) S.patchQueue = [...new Set([...(S.patchQueue || []), t.id])]; }
       } else if (old.hash !== hash) {
@@ -5241,14 +5245,15 @@ async function collectPatchNotes() {
         (old.edits ||= []).unshift({ ts: now(), added: added.slice(0, 200), removed: removed.slice(0, 200) }); old.edits = old.edits.slice(0, 10);
         Object.assign(old, { hash, text: p.text, size: p.text.length, upd: now(), title: t.title });
         const msg = `✏️ GGG обновили «${t.title}»: +${added.length} строк${removed.length ? `, убрано ${removed.length}` : ""}`;
-        addAlert("patch-upd", t.id + hash, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: old.big }).catch(() => {});
-        if (S.patch.an[t.id] && S.sample && added.length) S.patchQueue = [...new Set([...(S.patchQueue || []), t.id + "#delta"])];
+        if (!isPoe1Thread(old)) { addAlert("patch-upd", t.id + hash, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: old.big }).catch(() => {}); }
+        if (S.patch.an[t.id] && S.sample && added.length && !isPoe1Thread(old)) S.patchQueue = [...new Set([...(S.patchQueue || []), t.id + "#delta"])];
       }
     } catch (e) { log(`Патч-ноуты «${t.title}»: ${e.message}`); }
   }
   // темы-указатели на новый форум: не разбираем, их разбор (по 185 знакам) убираем
   for (const T of Object.values(S.patch.threads)) if (pnIsPointer(T)) { if (!T.pointer) { T.pointer = true; if (S.patch.an[T.id] && !S.patch.an[T.id].shared) delete S.patch.an[T.id]; } }
-  S.patchQueue = (S.patchQueue || []).filter(k => !S.patch.threads[k.replace(/#delta$/, "")]?.pointer);
+  S.patchQueue = (S.patchQueue || []).filter(k => { const T = S.patch.threads[k.replace(/#delta$/, "")]; return !T?.pointer && !isPoe1Thread(T); });
+  poe1Cleanup();
   const P2 = await collectPoe2Forum(first); nNew += P2.nNew; nUpd += P2.nUpd;
   const ER = await collectEarlyPatchNotes(false);
   // разборы крупных патчей, сделанные по старым правилам (советы «купить старые предметы» для новой лиги), переделываем один раз
@@ -5264,6 +5269,7 @@ const PN_AREAS = { meta: "Мета и билды", class: "Классы и во�
 let pnBusy = null;
 async function pnRunQueue() {
   if (pnBusy || !S.sample) return; const id = (S.patchQueue || []).shift(); if (!id) return;
+  if (isPoe1Thread(S.patch.threads[id.replace(/#delta$/, "")])) return setTimeout(pnRunQueue, 100);
   try { await patchAnalyze(id.replace(/#delta$/, ""), id.endsWith("#delta")); } catch (e) { log("Разбор патч-ноута: " + e.message); }
   setTimeout(pnRunQueue, 1000);
 }
@@ -5853,6 +5859,15 @@ async function treeProbeTtc() {
     out.push(`tabletopcore ${v}: ${firstSeen ? "новое" : "обновлено"}`); await writeJson("tree_state.json", S.tree);
   }
   return out.join(", ");
+}
+// убираем следы PoE 1: сигналы «Главного», ИИ-разборы (кроме тех, что уже ушли друзьям) и очередь разбора
+function poe1Cleanup() {
+  const ids = new Set(Object.values(S.patch?.threads || {}).filter(isPoe1Thread).map(T => String(T.id))); if (!ids.size) return 0;
+  const n0 = S.alerts.length;
+  S.alerts = S.alerts.filter(a => !(/^patch/.test(a.kind) && ([...ids].some(id => String(a.url || "").endsWith("/view-thread/" + id)) || /📜 3\.\d+\.\d+|«3\.\d+\.\d+/.test(a.msg || ""))));
+  for (const id of ids) { S.patch.threads[id].poe1 = true; if (S.patch.an?.[id] && !S.patch.an[id].shared) delete S.patch.an[id]; }
+  S.patchQueue = (S.patchQueue || []).filter(k => !ids.has(k.replace(/#delta$/, "")));
+  return n0 - S.alerts.length;
 }
 // ---------- разбор ИИ ----------
 let treeBusy = null;
@@ -8004,6 +8019,9 @@ async function start() {
   if (S.cfg.pc?.on) setTimeout(pcLoop, 3000);
   S.tree = await readJson("tree_state.json", { snaps: [], an: {}, asc: {}, checked: 0, sha: "" }); S.tree.snaps ||= []; S.tree.an ||= {}; S.tree.asc ||= {}; treePrune();
   S.patch = await readJson("patch_notes.json", { threads: {}, an: {}, ts: 0 }); S.patch.threads ||= {}; S.patch.an ||= {};
+  { const n0 = S.alerts.length; // 2.54.3: ложные сигналы дерева (повторно скачанный 0.4.0 и копия tabletopcore против официального 1.0.0)
+    S.alerts = S.alerts.filter(a => !(a.kind === "tree" && /релиз 0\.[45]\.\d «|\(tabletopcore\.io\) — против 1\.0\.0|poe2db появилось пассивное дерево 1\.0 — против 1\.0\.0/.test(a.msg || "")));
+    if (poe1Cleanup() + n0 - S.alerts.length > 0) await writeJson("alerts.json", { list: S.alerts.slice(-300), keys: S.alertKeys }).catch(() => {}); }
   { const nj = await readJson("news.json", {}); S.news = { items: nj.items || {}, ts: nj.ts || 0, prevTs: nj.ts || 0, summary: nj.summary || null, vtPages: nj.vtPages || {} }; }
   const cv = await S.desktop.childProcess.exec(`${S.isWin ? "curl.exe" : "curl"} --version`, { timeout: 15000 }).catch(e => ({ code: -1, stderr: e.message }));
   if (cv.code !== 0) log("curl не найден — сбор данных невозможен. В Windows 10/11 curl.exe встроен; проверьте C:\\Windows\\System32\\curl.exe");
