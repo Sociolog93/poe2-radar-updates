@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.54.0";
+const APP_VERSION = "2.54.2";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -5737,10 +5737,25 @@ function treeDiff(A, B) {
 // ---------- сбор: коммиты и релизы репозитория GGG ----------
 S.tree ||= { snaps: [], an: {}, asc: {}, checked: 0, sha: "" };
 const TREE_HOT = [Date.parse("2026-12-06T00:00:00Z") / 1000, Date.parse("2026-12-15T00:00:00Z") / 1000]; // к 1.0 дерево могут выложить в любой момент
-const treeEvery = () => { const t = now(); return watchOn() ? WATCH_MIN.tree : t >= TREE_HOT[0] && t < TREE_HOT[1] ? 15 : 360; };
+const TREE_LAUNCH = [Date.parse("2026-12-11T00:00:00Z") / 1000, Date.parse("2026-12-12T12:00:00Z") / 1000]; // день старта 1.0: GGG обновляет выгрузку дерева перед запуском
+const treeEvery = () => { const t = now(); return t >= TREE_LAUNCH[0] && t < TREE_LAUNCH[1] ? 5 : watchOn() ? WATCH_MIN.tree : t >= TREE_HOT[0] && t < TREE_HOT[1] ? 15 : 360; };
 const TREE_CACHE = {}; // label → снимок (в памяти)
 const TREE_FAIL = {}; let TREE_LOADING = false;
-async function treeLoad(label) { if (TREE_CACHE[label]) return TREE_CACHE[label]; const f = await readJson(`tree/${label}.json`, null); if (f) TREE_CACHE[label] = f; return f; }
+async function treeLoad(label) { if (TREE_CACHE[label]) return TREE_CACHE[label]; const f = await readJson(`tree/${label}.json`, null);
+  if (f?.nodes) for (const n of Object.values(f.nodes)) if (n.s?.some(x => x.includes("<"))) n.s = n.s.map(x => x.replace(/<[^>{}]*>\{([^}]*)\}/g, "$1")); // снимки до 2.54.1 с разметкой <underline>{…}
+  if (f) TREE_CACHE[label] = f; return f; }
+// версия из метки: «1.0.0» → 1.0, «ttc-1.0» → 1.0, «poe2db-1.0» → 1.0
+const treeVer = l => (String(l).match(/(\d+\.\d+)/) || [])[1] || "";
+const treeUnofficial = l => /^(ttc|poe2db)-/.test(l);
+function treePrune() {
+  const L = S.tree.snaps, off = new Set(L.filter(x => x.tag).map(x => treeVer(x.tag)));
+  // официальный релиз вышел — копии с планировщика / poe2db той же версии больше не нужны; если смотрели копию — переходим на официальное
+  for (const x of L.filter(x => treeUnofficial(x.label) && off.has(treeVer(x.label)))) { const o = [...L].reverse().find(y => y.tag && treeVer(y.tag) === treeVer(x.label));
+    if (S.tree.my?.label === x.label && o) { S.tree.my.label = o.label; if (TI.el && TI.label === x.label) tiSetVersion(o.label, "").catch?.(() => {}); } }
+  S.tree.snaps = L.filter(x => !(treeUnofficial(x.label) && off.has(treeVer(x.label))));
+  // лишние: не больше 8, но тот, что сейчас открыт, оставляем
+  while (S.tree.snaps.length > 8) { const i = S.tree.snaps.findIndex(x => x.label !== S.tree.my?.label && x.label !== TI.label); if (i < 0) break; S.tree.snaps.splice(i, 1); }
+}
 async function treeFetch(ref, meta) {
   const d = await http(meta.url || `https://raw.githubusercontent.com/${TREE_REPO}/${ref}/data.json`, { minGap: 1, priority: true, maxWait: 600000 });
   if (!d?.nodes) throw new Error("в data.json нет узлов");
@@ -5757,9 +5772,12 @@ async function collectTree(force) {
   const first = !S.tree.snaps.length; let news = [];
   // первый запуск: два последних релиза (чтобы сразу была история изменений) и текущее состояние ветки
   const tags = (Array.isArray(rels) ? rels : []).filter(r => r.tag_name).map(r => ({ tag: r.tag_name, name: r.name || r.tag_name, ts: Math.floor(Date.parse(r.published_at || r.created_at) / 1000) || null }));
-  for (const r of (first ? tags.slice(0, 2).reverse() : tags.filter(r => !S.tree.snaps.some(s => s.tag === r.tag)).reverse())) {
-    try { await treeFetch(r.tag, { label: r.tag, tag: r.tag, title: r.name, ts: r.ts }); if (!first) news.push(`релиз ${r.tag} «${r.name}»`); } catch (e) { log(`Дерево ${r.tag}: ${e.message}`); }
+  // релизы, которые уже видели, не качаем повторно (раньше старый снимок выпадал из списка и «находился» снова — ложные сигналы)
+  const seen = new Set([...(S.tree.tags || []), ...S.tree.snaps.map(s => s.tag).filter(Boolean)]), newestTs = Math.max(0, ...S.tree.snaps.filter(s => s.tag).map(s => s.ts || 0));
+  for (const r of (first ? tags.slice(0, 2).reverse() : tags.filter(r => !seen.has(r.tag) && (!r.ts || r.ts >= newestTs - 86400)).reverse())) {
+    try { await treeFetch(r.tag, { label: r.tag, tag: r.tag, title: r.name, ts: r.ts }); seen.add(r.tag); if (!first) news.push(`релиз ${r.tag} «${r.name}»`); } catch (e) { log(`Дерево ${r.tag}: ${e.message}`); }
   }
+  for (const r of tags) seen.add(r.tag); S.tree.tags = [...seen].slice(-40);
   if (c.sha !== S.tree.sha) {
     const date = Math.floor(Date.parse(c.commit?.committer?.date || c.commit?.author?.date) / 1000) || now();
     const prevLast = S.tree.snaps[S.tree.snaps.length - 1];
@@ -5770,7 +5788,10 @@ async function collectTree(force) {
       if (d && !d.added.length && !d.removed.length && !d.changed.length) { S.tree.snaps = S.tree.snaps.filter(x => x.label !== "main-" + c.sha.slice(0, 7)); }
       else if (!first) news.push(`коммит ${c.sha.slice(0, 7)} «${(c.commit?.message || "").split("\n")[0].slice(0, 80)}»`); }
   }
-  S.tree.snaps = S.tree.snaps.slice(-6); S.tree.checked = now(); await writeJson("tree_state.json", S.tree);
+  treePrune(); S.tree.checked = now();
+  if (news.length) { const nl = S.tree.snaps[S.tree.snaps.length - 1]?.label, cur = S.tree.my?.label; // обновление той же версии (1.0 → правка 1.0) — сразу показываем новое дерево
+    if (nl && cur && nl !== cur && parseFloat(treeVer(nl) || "99") >= parseFloat(treeVer(cur) || "99")) { S.tree.my.label = nl; if (TI.el && TI.label === cur) tiSetVersion(nl, cur).catch?.(() => {}); } }
+  await writeJson("tree_state.json", S.tree);
   if (news.length) {
     const L = S.tree.snaps, a = L[L.length - 2], b = L[L.length - 1], A = a && await treeLoad(a.label), B = b && await treeLoad(b.label), d = A && B ? treeDiff(A, B) : null;
     const big = d && (d.ascAdded.length || d.sumB.classes.length !== d.sumA.classes.length || d.added.length + d.removed.length + d.changed.length > 150);
@@ -5792,6 +5813,7 @@ async function treeProbePoe2db() {
   st.live = live || st.live || ""; st.liveTs = now();
   const vers = [...new Set([...(live && !/^0\./.test(live) ? [live] : []), ...TREE_POE2DB_VERS])];
   for (const v of vers) {
+    if (S.tree.snaps.some(x => x.tag && treeVer(x.tag) === treeVer(v))) continue;
     const url = `https://poe2db.tw/data/passive-skill-tree/${v}/data_us.json`; let d;
     try { d = await http(url, { minGap: 2, maxWait: 600000 }); } catch (e) { if (!/HTTP 404/.test(e.message)) log(`Дерево poe2db ${v}: ${e.message}`); continue; }
     if (!d?.nodes || Object.keys(d.nodes).length < 1000) continue;
@@ -5813,6 +5835,7 @@ const TREE_TTC = "https://tabletopcore.io/poe2/planner/", TREE_TTC_VERS = ["1.0"
 async function treeProbeTtc() {
   const st = S.tree.ttc ||= {}, out = [];
   for (const v of TREE_TTC_VERS) {
+    if (S.tree.snaps.some(x => x.tag && treeVer(x.tag) === v)) continue; // официальная выгрузка этой версии уже есть
     const url = `${TREE_TTC}data/data-${v}.json`; let d;
     try { d = await http(url, { minGap: 2, maxWait: 600000, ua: BROWSER_UA }); } catch (e) { if (!/HTTP 404/.test(e.message)) log(`Дерево tabletopcore ${v}: ${e.message}`); continue; }
     if (!d?.nodes || Object.keys(d.nodes).length < 1000) continue;
@@ -5901,7 +5924,7 @@ function treeView() {
   let h = `<div class="card" style="margin-bottom:12px"><h3>Пассивное дерево</h3>
     <p class="muted sm">Официальная выгрузка дерева от GGG (<a href="https://github.com/${TREE_REPO}" target="_blank" rel="noopener">github.com/${TREE_REPO}</a>): радар проверяет её каждые ${treeEvery()} мин, сохраняет каждую новую версию и показывает, что изменилось — ключевые и значимые узлы, гнёзда самоцветов, возвышения, какие свойства на дереве стали встречаться чаще или реже.
     ${ai ? "Новая версия сразу разбирается ИИ: что это значит для билдов, возвышений и рынка." : "Подробный разбор делает версия радара в Claude — его можно получить от друга через «Обмен»."}</p>
-    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ К 1.0 GGG анонсировали переработку дерева (сотни новых свойств, гнёзда самоцветов внутри кластеров) и 26 возвышений. Выгрузку дерева 1.0 радар заберёт, как только GGG её опубликуют: сейчас проверка каждые ${treeEvery()} мин.</p>` : ""}
+    ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ К 1.0 GGG анонсировали переработку дерева (сотни новых свойств, гнёзда самоцветов внутри кластеров) и 26 возвышений. ${S.tree.snaps.some(x => x.tag && treeVer(x.tag) === "1.0") ? `Официальное дерево 1.0 уже загружено. В день старта GGG могут обновить выгрузку ещё раз — радар проверяет каждые ${treeEvery()} мин, пришлёт сигнал со списком изменений и сам переключит дерево на новую версию.` : `Выгрузку дерева 1.0 радар заберёт, как только GGG её опубликуют: сейчас проверка каждые ${treeEvery()} мин.`}</p>` : ""}
     <p class="muted sm">Проверено: ${S.tree.checked ? ago(S.tree.checked) + " назад" : "ещё не было"} · <a href="#" data-act="tr-now">проверить сейчас</a>${treeBusy ? ` · <b>Разбираю ${esc(treeBusy.title)}… ${Math.round((Date.now() - treeBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
   if (!L.length) return h + '<div class="empty">Дерево ещё не загружено: нажми «проверить сейчас» (первый раз скачает две последние версии, около 10 МБ).</div>';
   h += '<div id="tree-host"></div>'; // сюда переносится интерактивное дерево (виджет живёт между перерисовками)
@@ -5985,7 +6008,8 @@ async function tiLoadAssets(force) {
 const TI_RU_VERS = ["1.0", "1.0.0", "0.6", "0.5"];
 async function tiLoadRu(force) {
   if (TI.ruBusy) return; const f = await readJson("tree/ru.json", null);
-  if (f && !force && now() - (f.ts || 0) < 3 * 86400) { TI.ru = f; return; }
+  const newer = S.tree.snaps.some(x => parseFloat(treeVer(x.label)) > parseFloat(f?.ver || "0"));
+  if (f && !force && now() - (f.ts || 0) < (newer ? 6 * 3600 : 3 * 86400)) { TI.ru = f; return; }
   TI.ruBusy = true;
   try {
     for (const v of TI_RU_VERS) { let d; try { d = await http(`https://poe2db.tw/data/passive-skill-tree/${v}/data_ru.json`, { minGap: 1, ua: BROWSER_UA }); } catch (e) { continue; } if (!d?.nodes) continue;
@@ -7978,7 +8002,7 @@ async function start() {
   if (S.cfg.ui?.miniHotkey) S.desktop.permissions?.state("shortcuts").then(st => { if (st === "granted") miniHotkey(true); }).catch(() => {});
   if (LS.get("radar.mini") === "1") setTimeout(() => { S.mini = false; miniSet(true); }, 0);
   if (S.cfg.pc?.on) setTimeout(pcLoop, 3000);
-  S.tree = await readJson("tree_state.json", { snaps: [], an: {}, asc: {}, checked: 0, sha: "" }); S.tree.snaps ||= []; S.tree.an ||= {}; S.tree.asc ||= {};
+  S.tree = await readJson("tree_state.json", { snaps: [], an: {}, asc: {}, checked: 0, sha: "" }); S.tree.snaps ||= []; S.tree.an ||= {}; S.tree.asc ||= {}; treePrune();
   S.patch = await readJson("patch_notes.json", { threads: {}, an: {}, ts: 0 }); S.patch.threads ||= {}; S.patch.an ||= {};
   { const nj = await readJson("news.json", {}); S.news = { items: nj.items || {}, ts: nj.ts || 0, prevTs: nj.ts || 0, summary: nj.summary || null, vtPages: nj.vtPages || {} }; }
   const cv = await S.desktop.childProcess.exec(`${S.isWin ? "curl.exe" : "curl"} --version`, { timeout: 15000 }).catch(e => ({ code: -1, stderr: e.message }));
