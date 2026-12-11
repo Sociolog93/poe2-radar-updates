@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.53.1";
+const APP_VERSION = "2.53.2";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -3024,9 +3024,16 @@ function unTradeLinks(doc) {
     out.push({ name: name.slice(0, 120), href: safeUrl(h.startsWith("http") ? h : "https://www.pathofexile.com" + h), row: (row?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200), grp: h2.slice(0, 80), sec: (h3 || h2).slice(0, 80) }); }
   return out;
 }
+const UN_MIRROR = "https://artyomfp-dev.github.io/ZakladkiPoe2/"; // запасная копия таблицы закладок от автора (пост t.me/unstoppablebtttw/1940)
+async function unMirror(X) { // берём зеркало, только если на основном сайте страница закладок пустая или сайт недоступен
+  try { const d = new DOMParser().parseFromString(await http(UN_MIRROR, { text: true, ua: BROWSER_UA, minGap: 2 }), "text/html"), links = unTradeLinks(d);
+    if (links.length < 5) return 0; const was = X.pages[UN_MIRROR];
+    X.pages[UN_MIRROR] = { url: UN_MIRROR, mod: "", pv: 2, mirror: true, title: (d.querySelector("h1")?.textContent || "Закладки трейда (зеркало)").trim() + " · запасная копия", first: was?.first || now(), checked: now(), links, nLinks: links.length, snipe: true };
+    return links.length; } catch (e) { log("Unstoppable · зеркало закладок: " + e.message); return 0; } }
 async function collectUnstoppableSite() {
   const X = UN(), first = !X.ts;
-  const xml = await http(UN_SITE + "/sitemap.xml", { text: true, ua: BROWSER_UA, minGap: 2 });
+  let xml; try { xml = await http(UN_SITE + "/sitemap.xml", { text: true, ua: BROWSER_UA, minGap: 2 }); }
+  catch (e) { const n = await unMirror(X); if (n) { X.ts = now(); await writeJson("unstoppable_site.json", X); return `основной сайт недоступен (${e.message}), закладки взяты с зеркала: ${n}`; } throw e; }
   const doc = new DOMParser().parseFromString(xml, "text/xml"), urls = [...doc.querySelectorAll("url")].map(u => ({ loc: u.querySelector("loc")?.textContent?.trim(), mod: u.querySelector("lastmod")?.textContent?.trim() || "" })).filter(u => u.loc && !/\/en\//.test(u.loc));
   let nNew = 0, nSnipe = 0;
   for (const u of urls) { const P = X.pages[u.loc]; if (P && P.mod === u.mod && P.checked && P.pv === 2) continue; // pv 2: ссылки с группой (белые / образцовые / синие)
@@ -3039,10 +3046,15 @@ async function collectUnstoppableSite() {
       else if (snipe && was && !was.snipe && !first) { const msg = `🎯 На странице Unstoppable «${title}» появились трейд-ссылки для снайпа: ${links.length}`; addAlert("unst", u.loc + ":snipe", msg, 9999, { url: u.loc }); notify(msg, { group: true }).catch(() => {}); }
       if (snipe) nSnipe++; }
     catch (e) { if (/лимит|HTTP 429|HTTP 5\d\d/.test(e.message)) break; log(`Unstoppable: ${u.loc} — ${e.message}`); } }
+  const mainOk = Object.values(X.pages).some(p => !p.mirror && p.snipe && L(p.links).length >= 5);
+  if (!mainOk) await unMirror(X); else if (X.pages[UN_MIRROR]) delete X.pages[UN_MIRROR];
   X.ts = now(); await writeJson("unstoppable_site.json", X);
   return `страниц: ${urls.length}${nNew ? `, новых: ${nNew}` : ""}${nSnipe ? `, со ссылками для снайпа: ${nSnipe}` : ""}`;
 }
-const UNV = { open: {}, q: "" };
+const UNV = { open: {}, q: "", std: false };
+// закладки сделаны под Standard: подставляем текущую лигу радара (сохранённый поиск по id открывается в любой лиге)
+const unLg = () => !UNV.std && S.leagueId && !/^(standard|hardcore)$/i.test(S.leagueId) ? S.leagueId : "";
+const unHref = h => { const lg = unLg(); return lg ? h.replace(/(\/trade2\/(?:search|exchange)\/poe2\/)(Standard|Hardcore)(?=\/|\?|$)/i, (m, a) => a + encodeURIComponent(lg)) : h; };
 // одна строка = один предмет: ссылки RU и EN на одну и ту же базу собираем вместе, имя берём из строки таблицы
 // «Золотой амулет 75+ Золотой амулет (Gold Amulet)» → «Золотой амулет (Gold Amulet) · ур. 75+»
 const unName = n => { const m = n.match(/^(.+?)\s+(\d+\+?)\s+\1\s*(\(.+\))?$/); return m ? `${m[1]}${m[3] ? " " + m[3] : ""} · ур. предмета ${m[2]}` : n; };
@@ -3059,13 +3071,15 @@ function unSnipeHtml() {
   if (!pages.length) return `<div class="card sm" style="padding:8px 14px">🎯 Снайп баз (Unstoppable): бесплатные трейд-ссылки для снайпа баз автор обещал выложить на сайте — радар проверяет сайт ${watchOn() ? "каждые 15 мин" : "каждые полчаса"} и пришлёт сигнал, как только они появятся.${UN().ts ? ` Последняя проверка ${ago(UN().ts)} назад.` : ""}</div>`;
   const q = UNV.q.trim().toLowerCase();
   return `<div class="card"><h3>🎯 Снайп баз — трейд-ссылки Unstoppable</h3><p class="muted sm">Готовые поиски от автора канала Unstoppable, открываются кликом (RU — русский сайт трейда, EN — английский). Внимание: ссылки сделаны под лигу из адреса поиска — если там Standard, на сайте трейда переключите лигу на новую. Цена и смысл покупки — на ваше усмотрение.</p>
+    <p class="sm" style="margin:4px 0 8px">${unLg() ? `Ссылки открываются в текущей лиге <b>${esc(unLg())}</b> (у автора они на Standard). <a href="#" data-unstd="1">открывать как у автора (Standard)</a>` : UNV.std && S.leagueId && !/^standard$/i.test(S.leagueId) ? `Ссылки открываются как у автора (Standard). <a href="#" data-unstd="0">подставлять текущую лигу ${esc(S.leagueId)}</a>` : `Лига в ссылках — как у автора (Standard); после старта лиги радар сам подставит новую.`}
+      · <a href="https://youtu.be/bt6nU-tU5y4" target="_blank" rel="noopener">видео автора о закладках</a> · <a href="${UN_MIRROR}" target="_blank" rel="noopener">запасная копия таблицы</a></p>
     <input id="un-q" placeholder="поиск: амулет, сапоги, Gold Amulet…" value="${esc(UNV.q)}" style="width:100%;margin-bottom:8px">
     ${pages.map(p => { const sec = {}; for (const r of unRows(p)) if (!q || (r.name + " " + r.sec + " " + r.grp).toLowerCase().includes(q)) (sec[(r.grp && r.grp !== r.sec ? r.grp + " › " : "") + r.sec] ||= []).push(r);
       const secs = Object.entries(sec); if (!secs.length) return "";
       return `<h4 style="margin:10px 0 4px">${esc(p.title)} <span class="muted sm">· <a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">страница</a></span></h4>
         ${secs.map(([h, rs]) => { const k = p.url + "|" + h, open = q || UNV.open[k];
           return `<details ${open ? "open" : ""} data-unsec="${esc(k)}"><summary><b>${esc(h)}</b> <span class="muted sm">${rs.length}</span></summary>
-            <table class="sm" style="width:100%">${rs.map(r => `<tr><td>${esc(r.name)}</td><td style="white-space:nowrap;text-align:right">${r.links.map(l => `<a class="gbtn" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.lab)}</a>`).join(" ")}</td></tr>`).join("")}</table></details>`; }).join("")}`; }).join("")}</div>`;
+            <table class="sm" style="width:100%">${rs.map(r => `<tr><td>${esc(r.name)}</td><td style="white-space:nowrap;text-align:right">${r.links.map(l => `<a class="gbtn" href="${esc(unHref(l.href))}" target="_blank" rel="noopener">${esc(l.lab)}</a>`).join(" ")}</td></tr>`).join("")}</table></details>`; }).join("")}`; }).join("")}</div>`;
 }
 const marketView = () => marketViewInner(); // снайп-ссылки — отдельной вкладкой «🎯 Снайп» в рынке
 function marketViewInner() {
@@ -6971,6 +6985,7 @@ let lfSaveT = 0;
 $("#main").addEventListener("input", e => { if (e.target?.id === "un-q") { UNV.q = e.target.value; clearTimeout(UNV.t); UNV.t = setTimeout(() => { render(); const el = $("#un-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
 $("#main").addEventListener("toggle", e => { const b = e.target?.dataset?.bar; if (b) BAR_OPEN[b] = e.target.open; }, true);
 $("#main").addEventListener("toggle", e => { const k = e.target?.dataset?.unsec; if (k && !UNV.q) UNV.open[k] = e.target.open; }, true);
+$("#main").addEventListener("click", e => { const a = e.target.closest("[data-unstd]"); if (!a) return; e.preventDefault(); UNV.std = a.dataset.unstd === "1"; render(); });
 const lfLive = e => {
   if (!e.target?.matches?.("[data-lfb], [data-lfg], input[id^=\"lf-\"], select[id^=\"lf-\"]")) return;
   if (!lfReadForm()) return;
