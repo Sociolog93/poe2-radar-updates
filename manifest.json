@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.55.3",
+  "version": "2.55.4",
   "date": "2026-12-11",
-  "notes": "Сигнал о новом видео приоритетного автора пишет, куда оно пойдёт: Билды, Маппинг или Крафт",
-  "sha256": "3a11b0fccf36dc954874a6179375e9963b1731a4b2149491ea0f363778494810",
+  "notes": "Перевод дерева больше не встаёт, пока проверяется poe2db; таймаут ответа ИИ; видео авторов точнее раскладываются по разделам, без дублей сигналов",
+  "sha256": "c0c75350c9bb46b5b40365be8e07425569c6504355ee6fdedfac1ed94797e382",
   "file": "index.html"
  },
- "signature": "db5871e929f3e50b0da3f4299ee713b39fb39c8331dd135cdba827beb88c5e40a0650e963a13a476d76cf47c72a4af226e682909229ded8dd676ace9ec5e3d9f",
+ "signature": "2f525fe91d8799fa9c988566647550170dc96e26e4be899d22e4055909ba006a0d9a5c4a7ea8a095a2c47d0e3b306e27398a3e5318825bc87a05e14a4a957823",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
