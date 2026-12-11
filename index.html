@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.55.0";
+const APP_VERSION = "2.55.3";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -514,7 +514,7 @@ async function collectYouTube() {
       const r = await http(API + "videos?" + new URLSearchParams({ part: "snippet,statistics", id: all.slice(i, i + 50).join(","), key: c.apiKey, maxResults: 50 }), { minGap: 0.3 });
       for (const it of r.items || []) {
         const sn = it.snippet || {}, st = it.statistics || {};
-        if (kbIds.has(it.id) && !S.videos["youtube:" + it.id] && Date.parse(sn.publishedAt) > Date.now() - 3 * 86400e3) { addAlert("craftkb-vid", it.id, `🎬 Новое видео ${sn.channelTitle || ""}: «${sn.title || ""}» — добавлю в базу крафта`, 9999, { url: "https://www.youtube.com/watch?v=" + it.id }); notify(`Новое видео ${sn.channelTitle || ""}: ${sn.title || ""}`).catch(() => {}); }
+        if (kbIds.has(it.id) && !S.videos["youtube:" + it.id] && Date.parse(sn.publishedAt) > Date.now() - 3 * 86400e3) { addAlert("craftkb-vid", it.id, `🎬 Новое видео ${sn.channelTitle || ""}: «${sn.title || ""}» — ${vidWhere(sn.title)}`, 9999, { url: "https://www.youtube.com/watch?v=" + it.id }); notify(`Новое видео ${sn.channelTitle || ""}: ${sn.title || ""}`).catch(() => {}); }
         upsertVideo({ id: "youtube:" + it.id, source: "youtube", hint: hints[it.id], trusted: trusted.has(it.id), kbSrc: kbIds.has(it.id), title: sn.title || "", channel: sn.channelTitle, channelId: sn.channelId, url: "https://www.youtube.com/watch?v=" + it.id,
           published: Math.floor(Date.parse(sn.publishedAt) / 1000) || 0, lang: sn.defaultAudioLanguage || detectLang((sn.title || "") + (sn.description || "").slice(0, 200)),
           description: sn.description, views: +st.viewCount || 0 });
@@ -525,6 +525,13 @@ async function collectYouTube() {
   return `видео обновлено: ${n}`;
 }
 
+// куда пойдёт видео приоритетного автора: по названию (точную тему потом определит ИИ при разборе)
+function vidWhere(t) { t = String(t || "");
+  const build = /\b(build|starter|league ?start|ascendancy|leveling|levelling)\b|билд|стартер|старт(овый|овая)|прокачк|возвышени/i.test(t),
+    farm = /\b(atlas|farm|farming|mapping|maps?|strat|strategy|expedition|breach|ritual|delirium|abyss|regex|loot ?filter|currency|profit|money)\b|атлас|фарм|маппинг|карт[аыу]|страт|экспедиц|разлом|ритуал|делириум|бездн|лутфильтр|валют|заработ/i.test(t),
+    craft = /\b(craft|crafting|crafts|recraft)\b|крафт/i.test(t);
+  const where = [build && "билд → «Билды»", farm && "фарм и атлас → «Маппинг»", craft && "крафт → «Крафт»"].filter(Boolean);
+  return (where.length ? `по названию: ${where.join(", ")}` : "тему определю при разборе") + "; субтитры — в базу знаний помощника"; }
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 let wbi = null;
 async function collectBilibili() {
@@ -5382,18 +5389,21 @@ async function pnTranslateEdits() { // переводит строки свеж�
   return `переведено строк: ${n}`; }
 function pnFreshHtml(compact) {
   const L = pnFreshEdits(); if (!L.length) return "";
-  const row = ({ T, ed, k }) => { const A = S.patch.an[T.id], an = (A?.deltas || []).find(d => Math.abs((d.ts || 0) - ed.ts) < 3 * 3600 && d.ts >= ed.ts - 60), ru = ed.ru || { a: [], r: [] }, key = T.id + ":" + ed.ts, en = PNV.en[key];
+  const row = ({ T, ed, k }, n) => { const A = S.patch.an[T.id], nextEd = (T.edits || [])[k - 1]?.ts || Infinity, an = (A?.deltas || []).filter(d => d.ts >= ed.ts - 60 && d.ts < nextEd - 60 && d.ts - ed.ts < 6 * 3600).sort((a, b) => a.ts - b.ts)[0], ru = ed.ru || { a: [], r: [] }, key = T.id + ":" + ed.ts, en = PNV.en[key];
     const done = ed.added.every((_, i) => ru.a[i]) && ed.removed.every((_, i) => ru.r[i]);
-    return `<div style="margin:8px 0;padding:6px 10px;border-left:3px solid var(--up);background:rgba(127,127,127,.05);border-radius:6px">
-      <div class="sm"><b>${new Date(ed.ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b> (${ago(ed.ts)} назад) · ${esc(T.title)} · <b style="color:var(--up)">+${ed.added.length}</b>${ed.removed.length ? ` <b class="down">−${ed.removed.length}</b>` : ""}
+    const fk = "radar.pne." + key, fv = LS.get(fk), open = fv ? fv === "1" : n === 0; // по умолчанию раскрыта только самая свежая правка
+    return `<details data-pne="${esc(key)}" ${open ? "open" : ""} style="margin:8px 0;padding:6px 10px;border-left:3px solid var(--up);background:rgba(127,127,127,.05);border-radius:6px">
+      <summary class="sm" style="cursor:pointer"><b>${new Date(ed.ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b> (${ago(ed.ts)} назад) · ${esc(T.title)} · <b style="color:var(--up)">+${ed.added.length}</b>${ed.removed.length ? ` <b class="down">−${ed.removed.length}</b>` : ""}
         · <a href="#" data-act="pn-open" data-tab="patch" data-id="${esc(T.id)}">тема в радаре</a> · <a href="${esc(T.url)}" target="_blank" rel="noopener">оригинал</a>
-        ${done ? ` · <a href="#" data-pnen="${esc(key)}">${en ? "показать перевод" : "показать английский"}</a>` : S.sample ? ` · <span class="muted">${pnTrBusy ? "перевожу…" : "перевод в очереди"}</span>` : ' · <span class="muted">перевод — в версии радара в Claude</span>'}</div>
+        ${done ? ` · <a href="#" data-pnen="${esc(key)}">${en ? "показать перевод" : "показать английский"}</a>` : S.sample ? ` · <span class="muted">${pnTrBusy ? "перевожу…" : "перевод в очереди"}</span>` : ' · <span class="muted">перевод — в версии радара в Claude</span>'}
+        ${open ? "" : an?.summary?.headline ? `<div class="muted" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(an.summary.headline)}</div>` : ""}</summary>
       ${an?.summary?.headline ? `<p class="sm" style="margin:4px 0"><b>Коротко:</b> ${esc(an.summary.headline)}</p>` : ""}
       <div class="sm" style="${compact ? "max-height:240px" : "max-height:520px"};overflow:auto;margin-top:4px">
-        ${ed.added.map((l, i) => `<div style="color:var(--up)">+ ${esc(!en && ru.a[i] || l)}</div>`).join("")}${ed.removed.map((l, i) => `<div class="down">− ${esc(!en && ru.r[i] || l)}</div>`).join("")}</div></div>`; };
-  return `<div class="card" style="margin-bottom:12px"><h3>🆕 Свежие изменения в патч-ноутах <span class="muted sm">за ${PN_FRESH_H} ч, на русском</span></h3>
+        ${ed.added.map((l, i) => `<div style="color:var(--up)">+ ${esc(!en && ru.a[i] || l)}</div>`).join("")}${ed.removed.map((l, i) => `<div class="down">− ${esc(!en && ru.r[i] || l)}</div>`).join("")}</div></details>`; };
+  const bopen = LS.get("radar.fold.pnfresh") !== "0";
+  return `<details class="card" data-fold="pnfresh" ${bopen ? "open" : ""} style="margin-bottom:12px"><summary style="cursor:pointer"><h3 style="display:inline">🆕 Свежие изменения в патч-ноутах</h3> <span class="muted sm">за ${PN_FRESH_H} ч, на русском · правок: ${L.length}${bopen ? "" : ` · последняя ${ago(L[0].ed.ts)} назад`} · <a href="#" data-pnall="1">${L.every(x => LS.get("radar.pne." + x.T.id + ":" + x.ed.ts) === "0" || (LS.get("radar.pne." + x.T.id + ":" + x.ed.ts) == null && x !== L[0])) ? "раскрыть все" : "свернуть все"}</a></span></summary>
     <p class="muted sm" style="margin:2px 0">Что GGG дописали или убрали в уже вышедших патч-ноутах. Зелёным — добавлено, красным — убрано. Перевод делает ИИ (официального перевода правок нет), сверить можно по ссылке «показать английский».</p>
-    ${(compact ? L.slice(0, 2) : L).map(row).join("")}${compact && L.length > 2 ? `<p class="sm"><a href="#" data-go="patch">ещё ${L.length - 2} →</a></p>` : ""}</div>`;
+    ${(compact ? L.slice(0, 2) : L).map(row).join("")}${compact && L.length > 2 ? `<p class="sm"><a href="#" data-go="patch">ещё ${L.length - 2} →</a></p>` : ""}</details>`;
 }
 // Отчёт о разборе патч-ноута текстом (Markdown): для Telegram/Discord или файла
 function pnReportMd(T, A, full = true) {
@@ -6103,8 +6113,8 @@ async function tiTranslateAi(force) {
   await tiRuaLoad(); const todo = tiRuaTodo(); if (!todo.length) return "всё переведено";
   TI.trBusy = true; const gl = tiRuaGloss(), total = todo.length; let done = 0, fails = 0;
   try {
-    for (let i = 0; i < todo.length; i += 40) {
-      const part = todo.slice(i, i + 40); TI.trMsg = `перевожу ИИ: ${done}/${total}`; tiStatus();
+    for (let i = 0; i < todo.length; i += 25) {
+      const part = todo.slice(i, i + 25); TI.trMsg = `перевожу ИИ: ${done}/${total}`; tiStatus();
       for (let attempt = 0; attempt < 2; attempt++) { try {
       const ascTodo = (TI.T.classes || []).flatMap(c => c.asc).filter(a => !a.hidden && !(TI.ru?.asc?.[a.id] && !/DNT/i.test(TI.ru.asc[a.id])) && !TI.rua.asc[a.id]).map(a => ({ id: a.id, name: a.name }));
       const d = await S.sample.json(`Переведи на русский узлы пассивного дерева Path of Exile 2 (версия 1.0). Официального русского перевода этих узлов ещё нет; перевод будет помечен как машинный.
@@ -6113,13 +6123,13 @@ async function tiTranslateAi(force) {
 - числа, знаки (+, %, -) и порядок строк сохраняй; не добавляй и не убирай строки;
 - названия навыков и механик без устоявшегося перевода переводи коротко по смыслу; если не уверен — оставь английское слово;
 - ничего не придумывай сверх текста.
-Ответ — JSON: {"nodes":[{"k":"…","n":"русское название","s":["строка", …]}]${ascTodo.length ? ',"asc":[{"id":"…","name":"русское название возвышения"}]' : ""}} — s в том же порядке и количестве, что во входных данных.
+Ответ — JSON: {"nodes":[{"k":"номер из входных данных","n":"русское название","s":["строка", …]}]${ascTodo.length ? ',"asc":[{"id":"…","name":"русское название возвышения"}]' : ""}} — s в том же порядке и количестве, что во входных данных.
 glossary: ${JSON.stringify(gl)}
-${ascTodo.length ? "asc: " + JSON.stringify(ascTodo) + "\n" : ""}nodes: ${JSON.stringify(part.map(x => ({ k: x.k, n: x.n, s: x.s })))}`, { modelTier: "quick" });
-      for (const r of d?.nodes || []) { const x = part.find(p => p.k === r.k); if (!x || !Array.isArray(r.s) || r.s.length !== x.s.length) continue; TI.rua.k[x.k] = { n: String(r.n || x.n), s: r.s.map(String) }; done++; }
+${ascTodo.length ? "asc: " + JSON.stringify(ascTodo) + "\n" : ""}nodes: ${JSON.stringify(part.map((x, q) => ({ k: String(q + 1), n: x.n, s: x.s })))}`, { modelTier: "quick" });
+      for (const r of d?.nodes || []) { const x = part[(parseInt(r.k, 10) || 0) - 1]; if (!x || !Array.isArray(r.s) || r.s.length !== x.s.length) continue; TI.rua.k[x.k] = { n: String(r.n || x.n), s: r.s.map(String) }; done++; }
       for (const a of d?.asc || []) if (a?.id && a.name) TI.rua.asc[a.id] = String(a.name);
-      TI.rua.ts = now(); await writeJson("tree/ru-ai.json", TI.rua); tiDraw(); tiSummary(); tiControls(); fails = 0; break;
-      } catch (e) { log(`Дерево · ИИ-перевод, порция ${i / 40 + 1}: ${e.message}`); if (attempt) fails++; } } // порция не удалась дважды — пропускаем, переведём в следующий раз
+      TI.rua.ts = now(); await writeJson("tree/ru-ai.json", TI.rua); tiDraw(); tiSummary(); tiControls(); fails = 0; TI.trErr = ""; break;
+      } catch (e) { TI.trErr = e.message; log(`Дерево · ИИ-перевод, порция ${i / 25 + 1}: ${e.message}`); if (attempt) fails++; } } // порция не удалась дважды — пропускаем, переведём в следующий раз
       if (fails >= 3) throw new Error("три порции подряд не удались");
     }
     log(`Дерево: ИИ-перевод узлов — ${done} из ${total}`);
@@ -6303,7 +6313,7 @@ function tiSummary() {
       const ru2 = /[а-яё]/i.test(t) ? null : ru; return `<div style="break-inside:avoid;padding:1px 0">${esc(ru2 && ru2 !== t ? ru2 : t)}${r.c > 1 ? ` <span class="muted">(${r.c} узл.)</span>` : ""}${ru2 && ru2 !== t ? `<div class="muted" style="font-size:11px">${esc(t)}</div>` : ""}</div>`; }).join("")}</div></details>` : '<p class="muted sm">Выбери класс и щёлкай по узлам: путь от старта проложится сам, ниже появится сумма свойств.</p>'}`;
   const clsO = (T.classes || []).find(c => c.name === TI.cls); const a10el = TI.el.querySelector(".ti-a10"); if (a10el) a10el.innerHTML = clsO && !(clsO.asc || []).length ? `<p class="sm" style="color:#e8a33c;margin:0 0 6px">⚠ В выгрузке дерева ${esc(TI.label)} у класса «${esc(TI.cls)}» нет возвышений: в 0.5 этот класс — заготовка. Выбери в списке версий дерево 1.0 (ttc-1.0) — там возвышения прямо на карте. Основное дерево работает, возвышения 1.0 — в списке «возвышение…» и карточками ниже.</p>${tiAsc10(TI.cls)}` : "";
 }
-function tiStatus() { const s = TI.el?.querySelector(".ti-status"); if (s) s.textContent = TI.busy || (TI.T ? `Версия ${TI.label}: ${Object.keys(TI.T.nodes).length} узлов, ${TI.T.e?.length || 0} связей${TI.ru ? ` · русские тексты: poe2db ${TI.ru.ver}` : TI.ruBusy ? " · загружаю русские тексты…" : ""}${TI.rua && Object.keys(TI.rua.k || {}).length ? ` + ИИ-перевод ${Object.keys(TI.rua.k).length} текстов` : ""}${TI.trMsg ? ` · ${TI.trMsg}` : ""}${!S.sample && (S.cfg.tree?.lang || "ru") === "ru" && TI.todoN > 50 ? " · новые узлы 1.0 на английском (ИИ-перевод есть в версии радара в Claude)" : ""}${TI.img ? "" : TI.assetsBusy ? " · загружаю иконки…" : ""}${TI.diff ? ` · сравнение с «${TI.cmp}»: 🟢 новых ${TI.diff.add.size}, 🟠 изменённых ${TI.diff.chg.size}, 🔴 убранных ${TI.diff.removed.length}` : ""}` : ""); }
+function tiStatus() { const s = TI.el?.querySelector(".ti-status"); if (s) s.textContent = TI.busy || (TI.T ? `Версия ${TI.label}: ${Object.keys(TI.T.nodes).length} узлов, ${TI.T.e?.length || 0} связей${TI.ru ? ` · русские тексты: poe2db ${TI.ru.ver}` : TI.ruBusy ? " · загружаю русские тексты…" : ""}${TI.rua && Object.keys(TI.rua.k || {}).length ? ` + ИИ-перевод ${Object.keys(TI.rua.k).length} текстов` : ""}${TI.trMsg ? ` · ${TI.trMsg}` : ""}${TI.trErr && !TI.trBusy ? ` · последняя ошибка ИИ-перевода: ${esc(TI.trErr)}` : ""}${!S.sample && (S.cfg.tree?.lang || "ru") === "ru" && TI.todoN > 50 ? " · новые узлы 1.0 на английском (ИИ-перевод есть в версии радара в Claude)" : ""}${TI.img ? "" : TI.assetsBusy ? " · загружаю иконки…" : ""}${TI.diff ? ` · сравнение с «${TI.cmp}»: 🟢 новых ${TI.diff.add.size}, 🟠 изменённых ${TI.diff.chg.size}, 🔴 убранных ${TI.diff.removed.length}` : ""}` : ""); }
 function tiControls() {
   const T = TI.T, L = S.tree.snaps, el = TI.el; if (!el) return;
   const vs = L.map(x => `<option value="${esc(x.label)}" ${x.label === TI.label ? "selected" : ""}>${esc(x.tag || x.label)} · ${kbDate(x.ts)}</option>`).join("");
@@ -7147,6 +7157,10 @@ let lfSaveT = 0;
 $("#main").addEventListener("input", e => { if (e.target?.id === "un-q") { UNV.q = e.target.value; clearTimeout(UNV.t); UNV.t = setTimeout(() => { render(); const el = $("#un-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
 $("#main").addEventListener("toggle", e => { const b = e.target?.dataset?.bar; if (b) BAR_OPEN[b] = e.target.open; }, true);
 $("#main").addEventListener("toggle", e => { const k = e.target?.dataset?.unsec; if (k && !UNV.q) UNV.open[k] = e.target.open; }, true);
+$("#main").addEventListener("toggle", e => { const k = e.target?.dataset?.pne; if (!k) return; const fk = "radar.pne." + k, want = e.target.open ? "1" : "0"; if (LS.get(fk) === want) return; LS.set(fk, want); render(); }, true);
+$("#main").addEventListener("click", e => { const a = e.target.closest("[data-pnall]"); if (!a) return; e.preventDefault(); e.stopPropagation(); const L = pnFreshEdits();
+  const allClosed = L.every(x => { const v = LS.get("radar.pne." + x.T.id + ":" + x.ed.ts); return v === "0" || (v == null && x !== L[0]); });
+  for (const x of L) LS.set("radar.pne." + x.T.id + ":" + x.ed.ts, allClosed ? "1" : "0"); render(); });
 $("#main").addEventListener("click", e => { const a = e.target.closest("[data-pnen]"); if (!a) return; e.preventDefault(); PNV.en[a.dataset.pnen] = !PNV.en[a.dataset.pnen]; render(); });
 $("#main").addEventListener("click", e => { const a = e.target.closest("[data-unstd]"); if (!a) return; e.preventDefault(); UNV.std = a.dataset.unstd === "1"; render(); });
 const lfLive = e => {
@@ -7180,13 +7194,14 @@ function campPublish() { if (VIEWER || !S.dir) return; writeJson("camp_now.json"
 setInterval(() => { if (S.started && !VIEWER && campCfg().follow !== false && S.cfg.gamelog?.enabled && (tab === "camp" || S.mini)) { const before = S.glog?.cur?.seed; Promise.resolve(readGameLog()).then(() => { if (S.glog?.cur?.seed !== before && (tab === "camp" || S.mini) && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) render(); }).catch(() => {}); } }, 10000);
 
 // к какому патч-ноуту относится сигнал (старые сигналы — по ссылке на тему)
+const alMsg = a => a.kind === "craftkb-vid" && /— добавлю в базу крафта$/.test(a.msg || "") ? a.msg.replace(/— добавлю в базу крафта$/, "— " + vidWhere((a.msg.match(/«(.*)»/) || [])[1])) : a.msg;
 const pnOf = a => a.pn && S.patch.threads[a.pn] ? a.pn : /^patch/.test(a.kind || "") ? Object.values(S.patch.threads || {}).find(T => T.url && T.url === a.url)?.id || "" : "";
 const VIEWS = {
   home() {
     const t = now(), more = (go, txt, x = "") => `<p class="sm" style="margin:6px 0 0"><a href="#" data-go="${go}"${x}>${txt} →</a></p>`;
     const IMP = new Set(["patch", "tree", "new10", "vt", "unst", "guide", "league", "tg", "metacraft"]); // главное: патч, новинки, гайды, новая лига, посты авторов, метовые крафты
     const al = S.alerts.filter(a => a.ts > t - 86400 && IMP.has(alertGroup(a.kind))).slice(-10).reverse();
-    const cAl = `<div class="card"><h3>📌 Главное за сутки</h3>${al.length ? `<ul class="hl">${al.map(a => `<li><span class="muted sm">${ago(a.ts)}</span> ${a.url ? `<a href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.msg)}</a>` : esc(a.msg)}${pnOf(a) ? ` <a href="#" class="sm" data-act="pn-open" data-tab="patch" data-id="${esc(pnOf(a))}">→ в радаре</a>` : ""}</li>`).join("")}</ul>` : '<p class="muted sm">За сутки важного не было.</p>'}${more("alerts", "все сигналы")}</div>`;
+    const cAl = `<div class="card"><h3>📌 Главное за сутки</h3>${al.length ? `<ul class="hl">${al.map(a => `<li><span class="muted sm">${ago(a.ts)}</span> ${a.url ? `<a href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(alMsg(a))}</a>` : esc(alMsg(a))}${pnOf(a) ? ` <a href="#" class="sm" data-act="pn-open" data-tab="patch" data-id="${esc(pnOf(a))}">→ в радаре</a>` : ""}</li>`).join("")}</ul>` : '<p class="muted sm">За сутки важного не было.</p>'}${more("alerts", "все сигналы")}</div>`;
     const X = ST(), d = X.data, F = stFocus();
     const cSt = `<div class="card"><h3>🚀 Стартеры: ${F.map(esc).join(" и ")}</h3>${d ? F.map(cl => { const C = L(d.classes).find(c => c.cls === cl); if (!C) return "";
         return `<p class="sm" style="margin:6px 0 2px"><b>⭐ ${esc(cl)}</b></p><ul class="hl">${L(C.starters).slice(0, 3).map(x => `<li>${esc(x.name)} <span class="tag">${esc(x.tier || "")}</span> <span class="${x.confidence === "высокая" ? "up" : x.confidence === "низкая" ? "down" : "muted"} sm">${esc(x.confidence || "")}</span> <span class="muted sm">· после патча: ${x.afterPatch || 0} видео</span></li>`).join("")}</ul>`; }).join("") + `<p class="muted sm">обновлено ${ago(X.ts)} назад</p>` : '<p class="muted sm">Стартеры ещё не собраны.</p>'}${more("start", "все стартеры и классы")}</div>`;
@@ -7341,7 +7356,7 @@ const VIEWS = {
     const byName = new Map(); for (const it of Object.values(S.prices.items || {})) if (it.icon && it.name && !byName.has(it.name.toLowerCase())) byName.set(it.name.toLowerCase(), it.icon);
     const withIcons = a.some(x => alertIcon(x, byName));
     return set + `<div class="scroll"><table><tr><th class="n">Когда</th><th>Тип</th>${withIcons ? "<th></th>" : ""}<th>Сообщение</th></tr>${a.map(x => { const ic = withIcons ? alertIcon(x, byName) : null; return `<tr><td class="n muted">${ago(x.ts)}</td><td>${kinds[x.kind] || esc(x.kind)}</td>${withIcons ? `<td class="icell">${ic ? iconImg(ic, 32) : ""}</td>` : ""}
-      <td style="white-space:pre-wrap">${esc(x.msg).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</td></tr>`; }).join("")}</table></div>`;
+      <td style="white-space:pre-wrap">${esc(alMsg(x)).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</td></tr>`; }).join("")}</table></div>`;
   },
   videos() {
     const v = Object.values(S.videos).filter(x => inLeague(x) && (!ruOnly() || isRu(x))).sort((a, b) => b.published - a.published).slice(0, 200);
