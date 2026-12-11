@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.54.3";
+const APP_VERSION = "2.55.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -2743,7 +2743,7 @@ $("#main").addEventListener("click", async e => {
     (async () => { const B = await treeLoad(lab); for (const c of B?.classes || []) for (const x of c.asc) { if (S.tree.asc[`${lab}|${x.id}`]) continue; TRV.busyAsc = x.id; if (tab === "tree") render();
       try { await ascAnalyze(lab, x.id); } catch (err) { log(`Разбор возвышения ${x.name}: ${err.message}`); } } })().finally(() => { TRV.allBusy = false; TRV.busyAsc = ""; render(); }); return; }
   if (a === "pn-now") { e.preventDefault(); runJob("Патч-ноуты GGG", collectPatchNotes).then(render); return; }
-  if (a === "pn-open") { e.preventDefault(); PNV.open = e.target.closest("[data-id]").dataset.id; PNV.area = ""; render(); return; }
+  if (a === "pn-open") { e.preventDefault(); const b = e.target.closest("[data-id]"); PNV.open = b.dataset.id; PNV.area = ""; if (b.dataset.tab) { tab = b.dataset.tab; window.scrollTo(0, 0); } render(); return; }
   if (a === "pn-share") { e.preventDefault(); const b = e.target.closest("[data-id]"), id = b.dataset.id, how = b.dataset.how, T = S.patch.threads[id], A = S.patch.an[id]; if (!T || !A) return;
     try {
       if (how === "copy") { await navigator.clipboard.writeText(pnReportMd(T, A, false)); PNV.shareMsg = "Скопировано — вставьте в Telegram или Discord."; }
@@ -5245,7 +5245,7 @@ async function collectPatchNotes() {
         (old.edits ||= []).unshift({ ts: now(), added: added.slice(0, 200), removed: removed.slice(0, 200) }); old.edits = old.edits.slice(0, 10);
         Object.assign(old, { hash, text: p.text, size: p.text.length, upd: now(), title: t.title });
         const msg = `✏️ GGG обновили «${t.title}»: +${added.length} строк${removed.length ? `, убрано ${removed.length}` : ""}`;
-        if (!isPoe1Thread(old)) { addAlert("patch-upd", t.id + hash, msg, 9999, { url }); notify(`${msg}\n${url}`, { group: old.big }).catch(() => {}); }
+        if (!isPoe1Thread(old)) { setTimeout(() => pnTranslateEdits().catch(() => {}), 3000); addAlert("patch-upd", t.id + hash, msg, 9999, { url, pn: t.id }); notify(`${msg}\n${url}`, { group: old.big }).catch(() => {}); }
         if (S.patch.an[t.id] && S.sample && added.length && !isPoe1Thread(old)) S.patchQueue = [...new Set([...(S.patchQueue || []), t.id + "#delta"])];
       }
     } catch (e) { log(`Патч-ноуты «${t.title}»: ${e.message}`); }
@@ -5340,7 +5340,7 @@ ${top.map((x, i) => `[${i + 1}] (${PN_AREAS[x.area]}, важность ${x.impac
     if (delta) { (S.patch.an[id].deltas ||= []).unshift(rec); } else S.patch.an[id] = rec;
     // самые важные — в «Сигналы»
     asQueueNew("разбор патч-ноута");
-    for (const x of top.filter(x => x.impact >= 4).slice(0, 12)) addAlert("patch-imp", id + md5(x.title).slice(0, 8), `📜 ${T.title}: ${x.title}${x.market ? " · рынок: " + x.market : ""}`, 9999, { url: T.url });
+    for (const x of top.filter(x => x.impact >= 4).slice(0, 12)) addAlert("patch-imp", id + md5(x.title).slice(0, 8), `📜 ${T.title}${delta ? " (правка)" : ""}: ${x.title}${x.market ? " · рынок: " + x.market : ""}`, 9999, { url: T.url, pn: id });
     await writeJson("patch_notes.json", S.patch);
     log(`Разбор патч-ноута «${T.title}»${delta ? " (правка)" : ""}: важных изменений ${top.length}, частей ${parts.length}`);
     return rec;
@@ -5357,7 +5357,44 @@ function pnHeuristic(text) {
     const k = (PN_KW.find(([, rx]) => rx.test(t2)) || ["mech"])[0]; (out[k] ||= []).push(t); }
   return out;
 }
-const PNV = { open: null, area: "", q: "", full: false };
+const PNV = { open: null, area: "", q: "", full: false, en: {} };
+// ---------- свежие правки патч-ноутов: отдельный блок с русским переводом ----------
+const PN_FRESH_H = 48;
+function pnFreshEdits() { // [{T, ed, k}] за 48 ч, новые сверху; темы PoE 1 и указатели не берём
+  const out = []; for (const T of Object.values(S.patch?.threads || {})) { if (T.pointer || isPoe1Thread(T) || /перевод|translation/i.test(T.title || "")) continue;
+    (T.edits || []).forEach((ed, k) => { if (now() - ed.ts < PN_FRESH_H * 3600 && (ed.added.length || ed.removed.length)) out.push({ T, ed, k }); }); }
+  return out.sort((a, b) => b.ed.ts - a.ed.ts); }
+let pnTrBusy = false;
+async function pnTranslateEdits() { // переводит строки свежих правок (по 80 строк за запрос), перевод хранится в самой правке
+  if (!S.sample || pnTrBusy) return "нет ИИ или занято"; pnTrBusy = true; let n = 0;
+  try { for (const { T, ed } of pnFreshEdits()) {
+    ed.ru ||= { a: [], r: [] };
+    const todo = [...ed.added.map((l, i) => ({ k: "a", i, l })), ...ed.removed.map((l, i) => ({ k: "r", i, l }))].filter(x => !ed.ru[x.k][x.i]);
+    for (let j = 0; j < todo.length; j += 80) { const part = todo.slice(j, j + 80);
+      const d = await S.sample.json(`Переведи на русский строки патч-ноута Path of Exile 2 («${T.title}»). Это правки GGG: добавленные или убранные строки.
+Правила: терминология русского клиента Path of Exile 2 (уровень камня, префикс, суффикс, посох, жезл, фокус, сопротивление, урон от заклинаний и т.д.); названия навыков, предметов и механик без устоявшегося перевода оставь по-английски; числа, проценты и «→» сохраняй как есть; не добавляй пояснений; ровно одна строка перевода на одну входную строку.
+Ответ — JSON {"t":["…", …]} в том же порядке и количестве.
+Строки: ${JSON.stringify(part.map(p => p.l))}`, { modelTier: "quick" });
+      if (!Array.isArray(d?.t) || d.t.length !== part.length) throw new Error("перевод вернулся не полностью");
+      part.forEach((p, q) => { ed.ru[p.k][p.i] = String(d.t[q]); n++; });
+      await writeJson("patch_notes.json", S.patch); if (tab === "patch" || tab === "home") render(); }
+  } } catch (e) { log("Перевод правок патч-ноута: " + e.message); } finally { pnTrBusy = false; }
+  return `переведено строк: ${n}`; }
+function pnFreshHtml(compact) {
+  const L = pnFreshEdits(); if (!L.length) return "";
+  const row = ({ T, ed, k }) => { const A = S.patch.an[T.id], an = (A?.deltas || []).find(d => Math.abs((d.ts || 0) - ed.ts) < 3 * 3600 && d.ts >= ed.ts - 60), ru = ed.ru || { a: [], r: [] }, key = T.id + ":" + ed.ts, en = PNV.en[key];
+    const done = ed.added.every((_, i) => ru.a[i]) && ed.removed.every((_, i) => ru.r[i]);
+    return `<div style="margin:8px 0;padding:6px 10px;border-left:3px solid var(--up);background:rgba(127,127,127,.05);border-radius:6px">
+      <div class="sm"><b>${new Date(ed.ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b> (${ago(ed.ts)} назад) · ${esc(T.title)} · <b style="color:var(--up)">+${ed.added.length}</b>${ed.removed.length ? ` <b class="down">−${ed.removed.length}</b>` : ""}
+        · <a href="#" data-act="pn-open" data-tab="patch" data-id="${esc(T.id)}">тема в радаре</a> · <a href="${esc(T.url)}" target="_blank" rel="noopener">оригинал</a>
+        ${done ? ` · <a href="#" data-pnen="${esc(key)}">${en ? "показать перевод" : "показать английский"}</a>` : S.sample ? ` · <span class="muted">${pnTrBusy ? "перевожу…" : "перевод в очереди"}</span>` : ' · <span class="muted">перевод — в версии радара в Claude</span>'}</div>
+      ${an?.summary?.headline ? `<p class="sm" style="margin:4px 0"><b>Коротко:</b> ${esc(an.summary.headline)}</p>` : ""}
+      <div class="sm" style="${compact ? "max-height:240px" : "max-height:520px"};overflow:auto;margin-top:4px">
+        ${ed.added.map((l, i) => `<div style="color:var(--up)">+ ${esc(!en && ru.a[i] || l)}</div>`).join("")}${ed.removed.map((l, i) => `<div class="down">− ${esc(!en && ru.r[i] || l)}</div>`).join("")}</div></div>`; };
+  return `<div class="card" style="margin-bottom:12px"><h3>🆕 Свежие изменения в патч-ноутах <span class="muted sm">за ${PN_FRESH_H} ч, на русском</span></h3>
+    <p class="muted sm" style="margin:2px 0">Что GGG дописали или убрали в уже вышедших патч-ноутах. Зелёным — добавлено, красным — убрано. Перевод делает ИИ (официального перевода правок нет), сверить можно по ссылке «показать английский».</p>
+    ${(compact ? L.slice(0, 2) : L).map(row).join("")}${compact && L.length > 2 ? `<p class="sm"><a href="#" data-go="patch">ещё ${L.length - 2} →</a></p>` : ""}</div>`;
+}
 // Отчёт о разборе патч-ноута текстом (Markdown): для Telegram/Discord или файла
 function pnReportMd(T, A, full = true) {
   const s = A?.summary || {}, L = x => Array.isArray(x) ? x : [], it = n => A?.items?.[n - 1];
@@ -5635,8 +5672,8 @@ function patchView() {
     ${hot ? `<p class="sm" style="border-left:3px solid var(--brass);padding:4px 8px">⏳ Ждём официальный патч-ноут 1.0 от GGG (обещан на 7 декабря по тихоокеанскому времени, это ночь на 8-е по Киеву). Радар проверяет форум каждые ${pnEvery()} мин.</p>` : ""}
     <p class="muted sm">Проверено: ${S.patch.ts ? ago(S.patch.ts) + " назад" : "ещё не было"} · <a href="#" data-act="pn-now">проверить сейчас</a>${pnBusy ? ` · <b>Разбираю «${esc(pnBusy.title)}»: ${esc(pnBusy.step)} · ${Math.round((Date.now() - pnBusy.t0) / 1000)} с</b>` : ""}</p></div>`;
   if (!ths.length) return leaguePlanHtml() + watchHtml() + head + newItemsHtml() + vtCardHtml() + '<div class="empty">Патч-ноутов пока нет: нажми «проверить сейчас».</div>';
-  const cur = S.patch.threads[PNV.open] || ths[0];
-  const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, PNV.all ? 40 : 8).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? " · правка" : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}${ths.length > 8 ? `<a href="#" data-act="pn-all" class="sm">${PNV.all ? "свернуть" : `ещё ${ths.length - 8}`}</a>` : ""}</div>`;
+  const cur = S.patch.threads[PNV.open] || ths[0], fresh = pnFreshHtml(false);
+  const list = `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${ths.slice(0, PNV.all ? 40 : 8).map(t => `<button class="gbtn${t.id === cur.id ? " on" : ""}" data-act="pn-open" data-id="${esc(t.id)}">${t.big ? "🚨 " : ""}${esc(t.title)} <span class="muted">${kbDate(t.ts)}${t.upd ? (now() - t.upd < 86400 ? ` · <b style="color:var(--up)">✏️ правка ${ago(t.upd)} назад</b>` : " · правка") : ""}${S.patch.an[t.id] ? " · разобран" : ""}</span></button>`).join("")}${ths.length > 8 ? `<a href="#" data-act="pn-all" class="sm">${PNV.all ? "свернуть" : `ещё ${ths.length - 8}`}</a>` : ""}</div>`;
   const A = S.patch.an[cur.id], s = A?.summary || {}, L2 = x => Array.isArray(x) ? x : [], it = n => A?.items?.[(+n || 0) - 1];
   const ref = r => L2(r).map(n => it(n) ? `<a href="#pn-i${n}" title="${esc(it(n).title)}">[${n}]</a>` : "").join(" ");
   const stars = n => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
@@ -5647,9 +5684,14 @@ function patchView() {
       <button class="gbtn" data-act="pn-share" data-how="copy" data-id="${esc(cur.id)}">скопировать кратко</button>
       <button class="gbtn" data-act="pn-share" data-how="file" data-id="${esc(cur.id)}">сохранить в файл (.md)</button>
       <span class="muted" id="pn-share-msg">${esc(PNV.shareMsg || "")}</span></div>` : ""}`;
-  if (L2(cur.edits).length) body += `<details class="sm" style="margin:6px 0"><summary><b>Правки GGG (${cur.edits.length})</b> — последняя ${ago(cur.edits[0].ts)} назад: +${cur.edits[0].added.length} строк${cur.edits[0].removed.length ? `, убрано ${cur.edits[0].removed.length}` : ""}</summary>
-    ${cur.edits[0].added.slice(0, 80).map(l => `<div style="color:var(--up)">+ ${esc(l)}</div>`).join("")}${cur.edits[0].removed.slice(0, 40).map(l => `<div class="down">− ${esc(l)}</div>`).join("")}
-    ${L2(A?.deltas).length ? `<p><b>Разбор правки:</b> ${esc(A.deltas[0].summary?.headline || "")}</p>` : ""}</details>`;
+  if (L2(cur.edits).length) { // правки GGG: каждая отдельно, свежие (за сутки) раскрыты, рядом — что из них разобрал ИИ
+    const D = L2(A?.deltas), fresh = x => now() - x.ts < 86400;
+    body += `<div class="card" style="margin:8px 0;padding:8px 10px;border-left:3px solid var(--up)"><b>✏️ Правки GGG в этом патч-ноуте: ${cur.edits.length}</b> <span class="muted sm">— зелёным добавленные строки, красным убранные</span>
+    ${cur.edits.map((ed, k) => { const an = D.find(d => Math.abs((d.ts || 0) - ed.ts) < 3600 * 3 && d.ts >= ed.ts - 60);
+      return `<details class="sm" style="margin:6px 0" ${fresh(ed) ? "open" : ""}><summary><b>${new Date(ed.ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b> (${ago(ed.ts)} назад): +${ed.added.length} строк${ed.removed.length ? `, убрано ${ed.removed.length}` : ""}${an ? " · есть разбор ИИ" : ""}</summary>
+        ${an ? `<div style="margin:4px 0 6px;padding:4px 8px;background:rgba(127,127,127,.08);border-radius:6px">${an.summary?.headline ? `<p style="margin:2px 0"><b>${esc(an.summary.headline)}</b></p>` : ""}${L2(an.items).slice(0, 15).map(x => `<div>• <b>${esc(x.title)}</b> ${"★".repeat(x.impact || 0)}${x.detail ? ` — ${esc(x.detail)}` : ""}${x.market ? ` <span class="muted">· рынок: ${esc(x.market)}</span>` : ""}</div>`).join("")}</div>` : ""}
+        <div style="max-height:420px;overflow:auto">${ed.added.map(l => `<div style="color:var(--up)">+ ${esc(l)}</div>`).join("")}${ed.removed.map(l => `<div class="down">− ${esc(l)}</div>`).join("")}${ed.added.length >= 200 ? '<div class="muted">… показаны первые 200 строк, остальное — в оригинале на форуме</div>' : ""}</div></details>`; }).join("")}</div>`;
+  }
   if (A) {
     if ((A.rules || 0) < PN_RULES && pnLeagueStart(cur)) body += `<p class="down sm">⚠ Этот разбор сделан до правила «новая лига начинается с нуля»: советы по рынку про старые предметы для новой лиги не годятся. ${ai ? (pnBusy?.id === cur.id || (S.patchQueue || []).includes(cur.id) ? "Радар уже переразбирает его." : `<button class="btn" data-act="pn-an" data-id="${esc(cur.id)}">Разобрать заново</button>`) : "Попросите друга с версией в Claude переразобрать."}</p>`;
     body += `${s.headline ? `<p style="font-size:1.05em">${esc(s.headline)}</p>` : ""}
@@ -5677,7 +5719,7 @@ function patchView() {
       .filter(([k]) => H[k]?.length).map(([k, v]) => `<details ${k === "craft" ? "open" : ""}><summary class="sm"><b>${v}</b> (${H[k].length})</summary>${H[k].slice(0, 150).map(l => `<div class="sm">• ${esc(l)}</div>`).join("")}</details>`).join("")}` : "";
   }
   body += `<details style="margin-top:10px" ${PNV.full ? "open" : ""}><summary class="sm"><b>Полный текст</b></summary><pre class="sm" style="white-space:pre-wrap;max-height:600px;overflow:auto">${esc(cur.text)}</pre></details></div>`;
-  return leaguePlanHtml() + watchHtml() + head + newItemsHtml() + vtCardHtml() + list + body;
+  return leaguePlanHtml() + watchHtml() + head + fresh + newItemsHtml() + vtCardHtml() + list + body;
 }
 // ---------------- Пассивное дерево: официальная выгрузка GGG (github.com/grindinggear/poe2-skilltree-export) ----------------
 // Радар следит за репозиторием: новый коммит или релиз → скачивает data.json, сжимает до нужного (название, свойства, тип узла, возвышение),
@@ -6032,7 +6074,7 @@ async function tiLoadRu(force) {
       const cls = {}, asc = {}; (d.classes || []).forEach((c, i) => { cls[i] = c.name; for (const a of c.ascendancies || []) if (a?.id && !/DNT/i.test(a.name || "")) asc[a.id] = a.name; });
       TI.ru = { ver: v, ts: now(), nodes, cls, asc }; await writeJson("tree/ru.json", TI.ru); log(`Дерево на русском: poe2db, версия ${v}, узлов ${Object.keys(nodes).length}`); break; }
     if (!TI.ru && f) TI.ru = f;
-  } finally { TI.ruBusy = false; tiControls(); tiDraw(); tiSummary(); tiStatus(); }
+  } finally { TI.ruBusy = false; tiControls(); tiDraw(); tiSummary(); tiStatus(); if (TI.ru && TI.T && S.sample) setTimeout(() => tiTranslateAi().catch(() => {}), 500); }
 }
 const tiRuOn = () => (S.cfg.tree?.lang || "ru") === "ru" && !!TI.ru;
 // русский текст узла, если английский совпадает по смыслу (то же число строк свойств); иначе — только английский
@@ -6056,11 +6098,14 @@ function tiRuaGloss() { // образцы официальной термино�
   for (const [id, n] of Object.entries(TI.T.nodes)) { const r = tiRuPoe2db(id); if (!r?.s?.length || !n.s.length) continue; out.push([n.s[0], r.s[0]]); if (out.length >= 90) break; }
   return out; }
 async function tiTranslateAi(force) {
-  if (!S.sample || TI.trBusy || !TI.T) return; await tiRuaLoad(); const todo = tiRuaTodo(); if (!todo.length) return;
-  TI.trBusy = true; const gl = tiRuaGloss(), total = todo.length; let done = 0;
+  if (!S.sample || TI.trBusy || !TI.T) return "занято или нет ИИ";
+  if (!TI.ru) { if (TI.ruBusy) return "жду русские тексты poe2db"; await tiLoadRu().catch(() => {}); if (!TI.ru) return "русские тексты poe2db не загрузились — переведу позже"; } // иначе ИИ переводил бы и то, что уже есть на poe2db
+  await tiRuaLoad(); const todo = tiRuaTodo(); if (!todo.length) return "всё переведено";
+  TI.trBusy = true; const gl = tiRuaGloss(), total = todo.length; let done = 0, fails = 0;
   try {
-    for (let i = 0; i < todo.length; i += 60) {
-      const part = todo.slice(i, i + 60); TI.trMsg = `перевожу ИИ: ${done}/${total}`; tiStatus();
+    for (let i = 0; i < todo.length; i += 40) {
+      const part = todo.slice(i, i + 40); TI.trMsg = `перевожу ИИ: ${done}/${total}`; tiStatus();
+      for (let attempt = 0; attempt < 2; attempt++) { try {
       const ascTodo = (TI.T.classes || []).flatMap(c => c.asc).filter(a => !a.hidden && !(TI.ru?.asc?.[a.id] && !/DNT/i.test(TI.ru.asc[a.id])) && !TI.rua.asc[a.id]).map(a => ({ id: a.id, name: a.name }));
       const d = await S.sample.json(`Переведи на русский узлы пассивного дерева Path of Exile 2 (версия 1.0). Официального русского перевода этих узлов ещё нет; перевод будет помечен как машинный.
 Правила:
@@ -6073,12 +6118,20 @@ glossary: ${JSON.stringify(gl)}
 ${ascTodo.length ? "asc: " + JSON.stringify(ascTodo) + "\n" : ""}nodes: ${JSON.stringify(part.map(x => ({ k: x.k, n: x.n, s: x.s })))}`, { modelTier: "quick" });
       for (const r of d?.nodes || []) { const x = part.find(p => p.k === r.k); if (!x || !Array.isArray(r.s) || r.s.length !== x.s.length) continue; TI.rua.k[x.k] = { n: String(r.n || x.n), s: r.s.map(String) }; done++; }
       for (const a of d?.asc || []) if (a?.id && a.name) TI.rua.asc[a.id] = String(a.name);
-      TI.rua.ts = now(); await writeJson("tree/ru-ai.json", TI.rua); tiDraw(); tiSummary(); tiControls();
+      TI.rua.ts = now(); await writeJson("tree/ru-ai.json", TI.rua); tiDraw(); tiSummary(); tiControls(); fails = 0; break;
+      } catch (e) { log(`Дерево · ИИ-перевод, порция ${i / 40 + 1}: ${e.message}`); if (attempt) fails++; } } // порция не удалась дважды — пропускаем, переведём в следующий раз
+      if (fails >= 3) throw new Error("три порции подряд не удались");
     }
     log(`Дерево: ИИ-перевод узлов — ${done} из ${total}`);
   } catch (e) { TI.trMsg = "ИИ-перевод прерван: " + e.message; log("Дерево · ИИ-перевод: " + e.message); tiStatus(); return; }
   finally { TI.trBusy = false; }
-  TI.trMsg = ""; tiStatus();
+  TI.trMsg = ""; tiStatus(); return `переведено ${done} из ${total}`;
+}
+// перевод идёт в фоне, даже если вкладка дерева не открыта
+async function treeTranslateJob() {
+  if (!S.sample) return "нужен ИИ (версия в Claude)"; if ((S.cfg.tree?.lang || "ru") !== "ru") return "язык дерева — английский";
+  if (!TI.T) { const lb = S.tree.my?.label || S.tree.snaps[S.tree.snaps.length - 1]?.label; if (!lb) return "дерева нет"; const T = await treeLoad(lb); if (!T) return "дерево не читается"; TI.T = T; TI.label = lb; TI.cls ||= S.tree.my?.cls || ""; }
+  await tiLoadRu().catch(() => {}); return await tiTranslateAi();
 }
 const tiName = (id, n) => (tiRuNode(id)?.n) || n.n;
 const tiClsName = (c, i) => tiRuOn() && TI.ru.cls[i] ? `${TI.ru.cls[i]} (${c.name})` : c.name;
@@ -6346,6 +6399,7 @@ const JOBS = [
   ["Reddit", collectReddit, () => Math.min(lp()?.reddit || 999, watchOn() ? WATCH_MIN.reddit : 999, S.cfg.reddit.everyMin)],
   ["Сливы 1.0", collectNews, () => watchOn() ? Math.min(WATCH_MIN.news, S.cfg.news.everyMin) : S.cfg.news.everyMin],
   ["Патч-ноуты GGG", collectPatchNotes, pnEvery],
+  ["Перевод правок патч-ноутов", () => pnFreshEdits().length ? pnTranslateEdits() : "свежих правок нет", () => 5],
   ["Пассивное дерево", () => collectTree(), treeEvery],
   ["Рынок редких", collectMarket, () => marketStale() > (S.cfg.market.classesPerRun || 3) || lp()?.mk ? Math.min(10, S.cfg.market.everyMin) : S.cfg.market.everyMin],
   ["Анализ", analyze, () => S.cfg.ai.everyMin],
@@ -6357,6 +6411,7 @@ const JOBS = [
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
   ["vaal.tools", () => collectVaalTools(), vtEvery],
   ["Возвышения 1.0", () => collectAsc10(), () => watchOn() ? 30 : 120],
+  ["Перевод дерева", () => treeTranslateJob(), () => 20],
   ["Автогайды", autoGuidesJob, () => lpCfg().rebuildAll ? 10 : 60],
   ["Стартеры", () => collectStarters(), () => 60],
   ["Сайт Unstoppable", collectUnstoppableSite, () => watchOn() ? 15 : 30],
@@ -7092,6 +7147,7 @@ let lfSaveT = 0;
 $("#main").addEventListener("input", e => { if (e.target?.id === "un-q") { UNV.q = e.target.value; clearTimeout(UNV.t); UNV.t = setTimeout(() => { render(); const el = $("#un-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
 $("#main").addEventListener("toggle", e => { const b = e.target?.dataset?.bar; if (b) BAR_OPEN[b] = e.target.open; }, true);
 $("#main").addEventListener("toggle", e => { const k = e.target?.dataset?.unsec; if (k && !UNV.q) UNV.open[k] = e.target.open; }, true);
+$("#main").addEventListener("click", e => { const a = e.target.closest("[data-pnen]"); if (!a) return; e.preventDefault(); PNV.en[a.dataset.pnen] = !PNV.en[a.dataset.pnen]; render(); });
 $("#main").addEventListener("click", e => { const a = e.target.closest("[data-unstd]"); if (!a) return; e.preventDefault(); UNV.std = a.dataset.unstd === "1"; render(); });
 const lfLive = e => {
   if (!e.target?.matches?.("[data-lfb], [data-lfg], input[id^=\"lf-\"], select[id^=\"lf-\"]")) return;
@@ -7123,12 +7179,14 @@ function confirmInline(btn, txt) { if (btn.dataset.sure === "1") return true; bt
 function campPublish() { if (VIEWER || !S.dir) return; writeJson("camp_now.json", { ts: now(), cur: S.glog?.cur ? { id: S.glog.cur.id, name: S.glog.cur.name, seed: S.glog.cur.seed } : null, char: S.glog?.curChar || null, campaign: campCfg(), tips: (() => { const z = campCurZone(); return z ? campTipsFor(z.key).slice(0, 3).map(x => x.tip) : []; })() }).catch(() => {}); }
 setInterval(() => { if (S.started && !VIEWER && campCfg().follow !== false && S.cfg.gamelog?.enabled && (tab === "camp" || S.mini)) { const before = S.glog?.cur?.seed; Promise.resolve(readGameLog()).then(() => { if (S.glog?.cur?.seed !== before && (tab === "camp" || S.mini) && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) render(); }).catch(() => {}); } }, 10000);
 
+// к какому патч-ноуту относится сигнал (старые сигналы — по ссылке на тему)
+const pnOf = a => a.pn && S.patch.threads[a.pn] ? a.pn : /^patch/.test(a.kind || "") ? Object.values(S.patch.threads || {}).find(T => T.url && T.url === a.url)?.id || "" : "";
 const VIEWS = {
   home() {
     const t = now(), more = (go, txt, x = "") => `<p class="sm" style="margin:6px 0 0"><a href="#" data-go="${go}"${x}>${txt} →</a></p>`;
     const IMP = new Set(["patch", "tree", "new10", "vt", "unst", "guide", "league", "tg", "metacraft"]); // главное: патч, новинки, гайды, новая лига, посты авторов, метовые крафты
     const al = S.alerts.filter(a => a.ts > t - 86400 && IMP.has(alertGroup(a.kind))).slice(-10).reverse();
-    const cAl = `<div class="card"><h3>📌 Главное за сутки</h3>${al.length ? `<ul class="hl">${al.map(a => `<li><span class="muted sm">${ago(a.ts)}</span> ${a.url ? `<a href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.msg)}</a>` : esc(a.msg)}</li>`).join("")}</ul>` : '<p class="muted sm">За сутки важного не было.</p>'}${more("alerts", "все сигналы")}</div>`;
+    const cAl = `<div class="card"><h3>📌 Главное за сутки</h3>${al.length ? `<ul class="hl">${al.map(a => `<li><span class="muted sm">${ago(a.ts)}</span> ${a.url ? `<a href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.msg)}</a>` : esc(a.msg)}${pnOf(a) ? ` <a href="#" class="sm" data-act="pn-open" data-tab="patch" data-id="${esc(pnOf(a))}">→ в радаре</a>` : ""}</li>`).join("")}</ul>` : '<p class="muted sm">За сутки важного не было.</p>'}${more("alerts", "все сигналы")}</div>`;
     const X = ST(), d = X.data, F = stFocus();
     const cSt = `<div class="card"><h3>🚀 Стартеры: ${F.map(esc).join(" и ")}</h3>${d ? F.map(cl => { const C = L(d.classes).find(c => c.cls === cl); if (!C) return "";
         return `<p class="sm" style="margin:6px 0 2px"><b>⭐ ${esc(cl)}</b></p><ul class="hl">${L(C.starters).slice(0, 3).map(x => `<li>${esc(x.name)} <span class="tag">${esc(x.tier || "")}</span> <span class="${x.confidence === "высокая" ? "up" : x.confidence === "низкая" ? "down" : "muted"} sm">${esc(x.confidence || "")}</span> <span class="muted sm">· после патча: ${x.afterPatch || 0} видео</span></li>`).join("")}</ul>`; }).join("") + `<p class="muted sm">обновлено ${ago(X.ts)} назад</p>` : '<p class="muted sm">Стартеры ещё не собраны.</p>'}${more("start", "все стартеры и классы")}</div>`;
@@ -7141,7 +7199,7 @@ const VIEWS = {
     const cP = `<div class="card"><h3>💰 Цены: заметные изменения</h3>${mv.length ? `<ul class="hl">${mv.map(x => { const ru = ruName(x.name); return `<li>${esc(ru || x.name)} ${pct(x.pct)} <span class="muted sm">${esc(x.basis)}</span>${ru && ru !== x.name ? `<br><span class="muted sm">${esc(x.name)}</span>` : ""}</li>`; }).join("")}</ul>` : '<p class="muted sm">Пока нет данных об изменениях (нужны сутки работы в лиге).</p>'}${more("prices", "все цены")}</div>`;
     const snN = Object.values(UN().pages).reduce((a, p) => a + (p.snipe ? unRows(p).length : 0), 0);
     const cS = snN ? `<div class="card"><h3>🎯 Снайп баз</h3><p class="sm">${snN} готовых поисков от Unstoppable: белые, образцовые и синие базы.</p>${more("market", "открыть снайп", ' data-mksnipe="1"')}</div>` : "";
-    return leaguePlanHtml() + watchHtml() + `<div class="home-grid">${cAl}${cSt}${cG}${cB}${cP}${cS}</div>`;
+    return leaguePlanHtml() + watchHtml() + pnFreshHtml(true) + `<div class="home-grid">${cAl}${cSt}${cG}${cB}${cP}${cS}</div>`;
   },
   builds() {
     const a = archetypes(ruOnly());
@@ -8019,6 +8077,7 @@ async function start() {
   if (S.cfg.pc?.on) setTimeout(pcLoop, 3000);
   S.tree = await readJson("tree_state.json", { snaps: [], an: {}, asc: {}, checked: 0, sha: "" }); S.tree.snaps ||= []; S.tree.an ||= {}; S.tree.asc ||= {}; treePrune();
   S.patch = await readJson("patch_notes.json", { threads: {}, an: {}, ts: 0 }); S.patch.threads ||= {}; S.patch.an ||= {};
+  setTimeout(() => { if (pnFreshEdits().length) pnTranslateEdits().catch(() => {}); }, 8000); // свежие правки переводим сразу после запуска
   { const n0 = S.alerts.length; // 2.54.3: ложные сигналы дерева (повторно скачанный 0.4.0 и копия tabletopcore против официального 1.0.0)
     S.alerts = S.alerts.filter(a => !(a.kind === "tree" && /релиз 0\.[45]\.\d «|\(tabletopcore\.io\) — против 1\.0\.0|poe2db появилось пассивное дерево 1\.0 — против 1\.0\.0/.test(a.msg || "")));
     if (poe1Cleanup() + n0 - S.alerts.length > 0) await writeJson("alerts.json", { list: S.alerts.slice(-300), keys: S.alertKeys }).catch(() => {}); }
