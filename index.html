@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.53.2";
+const APP_VERSION = "2.54.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -5677,7 +5677,7 @@ function patchView() {
 // Радар следит за репозиторием: новый коммит или релиз → скачивает data.json, сжимает до нужного (название, свойства, тип узла, возвышение),
 // сравнивает с прошлой версией и показывает, что изменилось: ключевые и значимые узлы, гнёзда самоцветов, возвышения, «какие свойства стало больше/меньше».
 const TREE_REPO = "grindinggear/poe2-skilltree-export";
-const treeClean = s => String(s || "").replace(/\[([^\]|]*)\|([^\]]*)\]/g, "$2").replace(/\[([^\]]*)\]/g, "$1").replace(/\s*\n\s*/g, " / ").trim();
+const treeClean = s => String(s || "").replace(/<[^>{}]*>\{([^}]*)\}/g, "$1").replace(/\[([^\]|]*)\|([^\]]*)\]/g, "$2").replace(/\[([^\]]*)\]/g, "$1").replace(/\s*\n\s*/g, " / ").trim();
 const treeStatKey = s => s.replace(/[+-]?\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").trim();
 // сжатый снимок: { classes: [{name, asc:[{id,name}]}], nodes: { skill: { n, s:[...], t: K|N|J|S|M|A, a: ascId|"" } } }
 function treeCompact(d, meta) {
@@ -5778,7 +5778,7 @@ async function collectTree(force) {
     addAlert("tree", b.label, msg, 9999, { url: `https://github.com/${TREE_REPO}` }); notify(msg, { group: !!big }).catch(() => {});
     if (S.sample && S.cfg.tree?.autoAnalyze !== false && a && b) treeAnalyze(a.label, b.label).catch(e => log("Разбор дерева: " + e.message));
   }
-  const pd = await treeProbePoe2db().catch(e => { log("Дерево (poe2db): " + e.message); return ""; });
+  const pd = [await treeProbePoe2db().catch(e => { log("Дерево (poe2db): " + e.message); return ""; }), await treeProbeTtc().catch(e => { log("Дерево (tabletopcore): " + e.message); return ""; })].filter(Boolean).join("; ");
   return `версий: ${S.tree.snaps.length}, последний коммит ${c.sha.slice(0, 7)}${news.length ? ", новое: " + news.join(", ") : ""}${pd ? "; " + pd : ""}`;
 }
 // Дерево новой версии часто появляется на poe2db раньше выгрузки GGG (из данных клиента/превью). Формат у poe2db тот же, что у GGG.
@@ -5805,6 +5805,29 @@ async function treeProbePoe2db() {
     addAlert("tree", "poe2db-" + v + h.slice(0, 6), msg, 9999, { url: "https://poe2db.tw/us/passive-skill-tree" }); notify(msg, { group: true }).catch(() => {});
     if (S.sample && S.cfg.tree?.autoAnalyze !== false && prevLast) treeAnalyze(prevLast.label, T.label).catch(e => log("Разбор дерева: " + e.message));
     out.push(`poe2db ${v}: ${firstSeen ? "новое" : "обновлено"}`); await writeJson("tree_state.json", S.tree);
+  }
+  return out.join(", ");
+}
+// Планировщик tabletopcore.io выложил полное дерево 1.0 (формат GGG: координаты, связи, возвышения Duelist/Shadow) раньше официальной выгрузки.
+const TREE_TTC = "https://tabletopcore.io/poe2/planner/", TREE_TTC_VERS = ["1.0", "1.1"];
+async function treeProbeTtc() {
+  const st = S.tree.ttc ||= {}, out = [];
+  for (const v of TREE_TTC_VERS) {
+    const url = `${TREE_TTC}data/data-${v}.json`; let d;
+    try { d = await http(url, { minGap: 2, maxWait: 600000, ua: BROWSER_UA }); } catch (e) { if (!/HTTP 404/.test(e.message)) log(`Дерево tabletopcore ${v}: ${e.message}`); continue; }
+    if (!d?.nodes || Object.keys(d.nodes).length < 1000) continue;
+    const h = md5(JSON.stringify(Object.keys(d.nodes).sort()) + JSON.stringify((d.classes || []).map(c => (c.ascendancies || []).map(a => a.id + a.name))) + Object.values(d.nodes).reduce((a, n) => a + (n?.stats || []).join("").length, 0));
+    if (st[v]?.hash === h) continue;
+    const label = "ttc-" + v, prevLast = [...S.tree.snaps].reverse().find(x => !/^(ttc|poe2db)-/.test(x.label));
+    const T = await treeFetch(v, { url, label, title: `дерево ${v} с планировщика tabletopcore.io (раньше официальной выгрузки GGG)`, ts: now(), src: "tabletopcore" });
+    const firstSeen = !st[v]; st[v] = { hash: h, ts: now() };
+    const P = prevLast && await treeLoad(prevLast.label), d2 = P && treeDiff(P, T);
+    // если смотрим старое дерево 0.x — переключаем на новое (выбор класса и узлов, которые есть в новом дереве, сохраняется)
+    const cur = S.tree.my?.label || ""; if (firstSeen && (!cur || !/^(ttc|poe2db)-1/.test(cur))) { (S.tree.my ||= {}).label = label; if (TI.el) tiSetVersion(label, "").catch?.(() => {}); }
+    const msg = `🌳 ${firstSeen ? "Появилось" : "Обновилось"} пассивное дерево ${v} (tabletopcore.io)${d2 ? ` — против ${prevLast.label}: узлов +${d2.added.length} / −${d2.removed.length} / изменено ${d2.changed.length}${d2.ascAdded.length ? `, новые возвышения: ${d2.ascAdded.map(x => x.name).join(", ")}` : ""}` : ""}`;
+    addAlert("tree", label + h.slice(0, 6), msg, 9999, { url: TREE_TTC }); notify(msg, { group: true }).catch(() => {});
+    if (S.sample && S.cfg.tree?.autoAnalyze !== false && prevLast) treeAnalyze(prevLast.label, T.label).catch(e => log("Разбор дерева: " + e.message));
+    out.push(`tabletopcore ${v}: ${firstSeen ? "новое" : "обновлено"}`); await writeJson("tree_state.json", S.tree);
   }
   return out.join(", ");
 }
@@ -5974,10 +5997,54 @@ async function tiLoadRu(force) {
 }
 const tiRuOn = () => (S.cfg.tree?.lang || "ru") === "ru" && !!TI.ru;
 // русский текст узла, если английский совпадает по смыслу (то же число строк свойств); иначе — только английский
-const tiRuNode = id => { const r = tiRuOn() && TI.ru.nodes[id], n = TI.T?.nodes[id]; return r && n && (r.s.length === n.s.length || !n.s.length) ? r : r && n ? { n: r.n, s: null } : null; };
+// русские тексты poe2db могут быть от старой версии дерева: числа должны совпадать с английским текстом, иначе показываем английский
+const tiNums = a => (a || []).join(" ").match(/\d+(\.\d+)?/g)?.sort().join(",") || "";
+const tiRuPoe2db = id => { const r = tiRuOn() && TI.ru.nodes[id], n = TI.T?.nodes[id]; if (!r || !n || /^\[DNT/i.test(r.n || "")) return null;
+  return (r.s.length === n.s.length && tiNums(r.s) === tiNums(n.s)) || !n.s.length ? r : null; };
+// ИИ-перевод узлов, которых нет в русском poe2db (новые и изменённые в 1.0); ключ — сам английский текст, поэтому кэш переживает смену версий
+const tiKey = n => md5((n.n || "") + "|" + (n.s || []).join("\n"));
+const tiRuNode = id => { const p = tiRuPoe2db(id); if (p) return p; const n = TI.T?.nodes[id]; if (!n || (S.cfg.tree?.lang || "ru") !== "ru") return null;
+  const a = TI.rua?.k?.[tiKey(n)]; return a && a.s.length === n.s.length ? { ...a, ai: 1 } : null; };
+async function tiRuaLoad() { if (!TI.rua) TI.rua = await readJson("tree/ru-ai.json", null) || { k: {}, asc: {} }; return TI.rua; }
+function tiRuaTodo() { const T = TI.T; if (!T) return [];
+  const seen = new Set(), out = [], cl = (T.classes || []).find(c => c.name === TI.cls), mine = new Set((cl?.asc || []).map(a => a.id));
+  const rank = n => (mine.has(n.a) ? 0 : n.a ? 2 : 1) * 10 + ({ K: 0, N: 1, J: 3, A: 2 }[n.t] ?? 5);
+  for (const [id, n] of Object.entries(T.nodes)) { if (n.t === "C" || n.t === "M" || (!n.n && !n.s.length) || tiRuPoe2db(id)) continue;
+    const k = tiKey(n); if (seen.has(k) || TI.rua?.k?.[k]) continue; seen.add(k); out.push({ k, n: n.n, s: n.s, r: rank(n) }); }
+  return out.sort((a, b) => a.r - b.r); }
+function tiRuaGloss() { // образцы официальной терминологии: пары EN→RU из poe2db для узлов, где числа совпали
+  const out = []; if (!TI.ru || !TI.T) return out;
+  for (const [id, n] of Object.entries(TI.T.nodes)) { const r = tiRuPoe2db(id); if (!r?.s?.length || !n.s.length) continue; out.push([n.s[0], r.s[0]]); if (out.length >= 90) break; }
+  return out; }
+async function tiTranslateAi(force) {
+  if (!S.sample || TI.trBusy || !TI.T) return; await tiRuaLoad(); const todo = tiRuaTodo(); if (!todo.length) return;
+  TI.trBusy = true; const gl = tiRuaGloss(), total = todo.length; let done = 0;
+  try {
+    for (let i = 0; i < todo.length; i += 60) {
+      const part = todo.slice(i, i + 60); TI.trMsg = `перевожу ИИ: ${done}/${total}`; tiStatus();
+      const ascTodo = (TI.T.classes || []).flatMap(c => c.asc).filter(a => !a.hidden && !(TI.ru?.asc?.[a.id] && !/DNT/i.test(TI.ru.asc[a.id])) && !TI.rua.asc[a.id]).map(a => ({ id: a.id, name: a.name }));
+      const d = await S.sample.json(`Переведи на русский узлы пассивного дерева Path of Exile 2 (версия 1.0). Официального русского перевода этих узлов ещё нет; перевод будет помечен как машинный.
+Правила:
+- строго терминология русского клиента Path of Exile 2; образцы официального перевода (английский → русский) — в поле glossary, повторяй их слова и обороты;
+- числа, знаки (+, %, -) и порядок строк сохраняй; не добавляй и не убирай строки;
+- названия навыков и механик без устоявшегося перевода переводи коротко по смыслу; если не уверен — оставь английское слово;
+- ничего не придумывай сверх текста.
+Ответ — JSON: {"nodes":[{"k":"…","n":"русское название","s":["строка", …]}]${ascTodo.length ? ',"asc":[{"id":"…","name":"русское название возвышения"}]' : ""}} — s в том же порядке и количестве, что во входных данных.
+glossary: ${JSON.stringify(gl)}
+${ascTodo.length ? "asc: " + JSON.stringify(ascTodo) + "\n" : ""}nodes: ${JSON.stringify(part.map(x => ({ k: x.k, n: x.n, s: x.s })))}`, { modelTier: "quick" });
+      for (const r of d?.nodes || []) { const x = part.find(p => p.k === r.k); if (!x || !Array.isArray(r.s) || r.s.length !== x.s.length) continue; TI.rua.k[x.k] = { n: String(r.n || x.n), s: r.s.map(String) }; done++; }
+      for (const a of d?.asc || []) if (a?.id && a.name) TI.rua.asc[a.id] = String(a.name);
+      TI.rua.ts = now(); await writeJson("tree/ru-ai.json", TI.rua); tiDraw(); tiSummary(); tiControls();
+    }
+    log(`Дерево: ИИ-перевод узлов — ${done} из ${total}`);
+  } catch (e) { TI.trMsg = "ИИ-перевод прерван: " + e.message; log("Дерево · ИИ-перевод: " + e.message); tiStatus(); return; }
+  finally { TI.trBusy = false; }
+  TI.trMsg = ""; tiStatus();
+}
 const tiName = (id, n) => (tiRuNode(id)?.n) || n.n;
 const tiClsName = (c, i) => tiRuOn() && TI.ru.cls[i] ? `${TI.ru.cls[i]} (${c.name})` : c.name;
-const tiAscName = a => tiRuOn() && TI.ru.asc[a.id] ? `${TI.ru.asc[a.id]} (${a.name})` : a.name;
+const tiAscRu = id => tiRuOn() && TI.ru.asc[id] && !/^\[DNT/i.test(TI.ru.asc[id]) ? TI.ru.asc[id] : (S.cfg.tree?.lang || "ru") === "ru" && TI.rua?.asc?.[id] ? TI.rua.asc[id] + " (ИИ)" : "";
+const tiAscName = a => tiAscRu(a.id) ? `${tiAscRu(a.id)} (${a.name})` : a.name;
 function tiLoadSaved() { const m = S.tree.my || {}; TI.cls = m.cls || ""; TI.asc = m.asc || ""; TI.alloc = new Set(m.nodes || []); }
 function tiSave() { S.tree.my = { label: TI.label, cls: TI.cls, asc: TI.asc, nodes: [...TI.alloc], a10: S.tree.my?.a10 }; clearTimeout(TI.st); TI.st = setTimeout(() => writeJson("tree_state.json", S.tree).catch(() => {}), 800); }
 async function tiEnsure(label) {
@@ -6066,13 +6133,13 @@ function tiNodeAt(px, py) { const T = TI.T; if (!T) return null; let best = null
   return best; }
 function tiTip(id, px, py) {
   const tip = TI.el.querySelector(".ti-tip"), n = id && TI.T.nodes[id]; if (!n || !n.n && !n.s.length) { tip.hidden = true; return; }
-  const c = TI.diff?.chgMap?.get(id), asc = n.a ? (tiRuOn() && TI.ru.asc[n.a] || treeAscName(TI.T, n.a).name) : "", ru = tiRuNode(id);
+  const c = TI.diff?.chgMap?.get(id), asc = n.a ? (tiAscRu(n.a) || treeAscName(TI.T, n.a).name) : "", ru = tiRuNode(id);
   const line = (t, i) => { const r = ru?.s ? ru.s[i] : tiRuOn() ? ruModLine(t) : null; return r && r !== t ? `<div>${esc(r)}</div><div class="muted" style="font-size:11px">${esc(t)}</div>` : `<div>${esc(t)}</div>`; };
   const nmHtml = n.t === "C" ? `<b>${esc(String(n.ci).split(",").map(i => TI.T.classes?.[+i] ? tiClsName(TI.T.classes[+i], +i) : "").filter(Boolean).join(" / ") || n.n)}</b>`
     : ru?.n && ru.n !== n.n ? `<b>${esc(ru.n)}</b> <span class="muted">(${esc(n.n)})</span>` : `<b>${esc(n.n || "(без названия)")}</b>`;
   tip.innerHTML = `${nmHtml} <span class="muted">· ${esc({ K: "ключевой", N: "значимый", J: "гнездо самоцвета", A: "старт возвышения", C: "старт класса", M: "мастерство", S: "малый" }[n.t] || "")}${asc ? " · " + esc(asc) : ""}</span>
     ${TI.diff?.add?.has(id) ? '<div style="color:#5ad67a">🆕 новый узел в этой версии</div>' : ""}
-    <div style="margin-top:4px">${n.s.map(line).join("")}</div>
+    <div style="margin-top:4px">${n.s.map(line).join("")}</div>${ru?.ai ? '<div class="muted" style="font-size:11px;margin-top:3px">перевод ИИ — официального русского текста для 1.0 пока нет</div>' : ""}
     ${c ? `<div style="margin-top:6px;border-top:1px solid #444;padding-top:4px"><span style="color:#e8a33c">Было в «${esc(TI.cmp)}»:</span>${c.before.map(t => `<div class="down" style="font-size:12px">− ${esc(t)}</div>`).join("") || " —"}</div>` : ""}
     <div class="muted" style="font-size:11px;margin-top:4px">${TI.alloc.has(id) ? "щелчок — снять" : "щелчок — взять (путь проложится сам)"}</div>`;
   tip.hidden = false; const box = TI.el.querySelector(".ti-wrap").getBoundingClientRect();
@@ -6142,16 +6209,16 @@ function tiSummary() {
   out.innerHTML = `<p class="sm">Очков на основном дереве: <b>${main.length}</b>${TI.asc ? ` · в возвышении: <b>${asc.length}</b>` : ""}${a10s.length ? ` · в возвышении 1.0 (${esc(S.tree.my.a10.asc)}): <b>${(S.tree.my.a10.nodes || []).length}</b>` : ""} · ключевые: ${ks.length ? ks.map(esc).join(", ") : "—"} · значимые: ${nb.length}</p>
     ${rows.length ? `<details ${rows.length ? "open" : ""}><summary class="sm"><b>Итого с дерева</b> (${rows.length} свойств)</summary><div style="columns:2;column-gap:24px" class="sm">${rows.map(r => { const t = r.c === 1 ? r.ex : r.k.includes("#") ? r.k.replace("#", (+r.sum.toFixed(2)).toString()) : r.k; const ru = ruModLine(t);
       const ru2 = /[а-яё]/i.test(t) ? null : ru; return `<div style="break-inside:avoid;padding:1px 0">${esc(ru2 && ru2 !== t ? ru2 : t)}${r.c > 1 ? ` <span class="muted">(${r.c} узл.)</span>` : ""}${ru2 && ru2 !== t ? `<div class="muted" style="font-size:11px">${esc(t)}</div>` : ""}</div>`; }).join("")}</div></details>` : '<p class="muted sm">Выбери класс и щёлкай по узлам: путь от старта проложится сам, ниже появится сумма свойств.</p>'}`;
-  const clsO = (T.classes || []).find(c => c.name === TI.cls); const a10el = TI.el.querySelector(".ti-a10"); if (a10el) a10el.innerHTML = clsO && !(clsO.asc || []).length ? `<p class="sm" style="color:#e8a33c;margin:0 0 6px">⚠ В выгрузке дерева ${esc(TI.label)} у класса «${esc(TI.cls)}» нет возвышений: официального дерева 1.0 с координатами ещё нет (ни у GGG, ни на poe2db, ни на vaal.tools), в 0.5 этот класс — заготовка. Основное дерево работает, возвышения 1.0 — в списке «возвышение…» и карточками ниже.</p>${tiAsc10(TI.cls)}` : "";
+  const clsO = (T.classes || []).find(c => c.name === TI.cls); const a10el = TI.el.querySelector(".ti-a10"); if (a10el) a10el.innerHTML = clsO && !(clsO.asc || []).length ? `<p class="sm" style="color:#e8a33c;margin:0 0 6px">⚠ В выгрузке дерева ${esc(TI.label)} у класса «${esc(TI.cls)}» нет возвышений: в 0.5 этот класс — заготовка. Выбери в списке версий дерево 1.0 (ttc-1.0) — там возвышения прямо на карте. Основное дерево работает, возвышения 1.0 — в списке «возвышение…» и карточками ниже.</p>${tiAsc10(TI.cls)}` : "";
 }
-function tiStatus() { const s = TI.el?.querySelector(".ti-status"); if (s) s.textContent = TI.busy || (TI.T ? `Версия ${TI.label}: ${Object.keys(TI.T.nodes).length} узлов, ${TI.T.e?.length || 0} связей${TI.ru ? ` · русские тексты: poe2db ${TI.ru.ver}` : TI.ruBusy ? " · загружаю русские тексты…" : ""}${TI.img ? "" : TI.assetsBusy ? " · загружаю иконки…" : ""}${TI.diff ? ` · сравнение с «${TI.cmp}»: 🟢 новых ${TI.diff.add.size}, 🟠 изменённых ${TI.diff.chg.size}, 🔴 убранных ${TI.diff.removed.length}` : ""}` : ""); }
+function tiStatus() { const s = TI.el?.querySelector(".ti-status"); if (s) s.textContent = TI.busy || (TI.T ? `Версия ${TI.label}: ${Object.keys(TI.T.nodes).length} узлов, ${TI.T.e?.length || 0} связей${TI.ru ? ` · русские тексты: poe2db ${TI.ru.ver}` : TI.ruBusy ? " · загружаю русские тексты…" : ""}${TI.rua && Object.keys(TI.rua.k || {}).length ? ` + ИИ-перевод ${Object.keys(TI.rua.k).length} текстов` : ""}${TI.trMsg ? ` · ${TI.trMsg}` : ""}${!S.sample && (S.cfg.tree?.lang || "ru") === "ru" && TI.todoN > 50 ? " · новые узлы 1.0 на английском (ИИ-перевод есть в версии радара в Claude)" : ""}${TI.img ? "" : TI.assetsBusy ? " · загружаю иконки…" : ""}${TI.diff ? ` · сравнение с «${TI.cmp}»: 🟢 новых ${TI.diff.add.size}, 🟠 изменённых ${TI.diff.chg.size}, 🔴 убранных ${TI.diff.removed.length}` : ""}` : ""); }
 function tiControls() {
   const T = TI.T, L = S.tree.snaps, el = TI.el; if (!el) return;
   const vs = L.map(x => `<option value="${esc(x.label)}" ${x.label === TI.label ? "selected" : ""}>${esc(x.tag || x.label)} · ${kbDate(x.ts)}</option>`).join("");
   el.querySelector(".ti-ver").innerHTML = vs; el.querySelector(".ti-cmp").innerHTML = `<option value="">— без сравнения —</option>` + L.filter(x => x.label !== TI.label).map(x => `<option value="${esc(x.label)}" ${x.label === TI.cmp ? "selected" : ""}>${esc(x.tag || x.label)}</option>`).join("");
   el.querySelector(".ti-cls").innerHTML = `<option value="">класс…</option>` + (T?.classes || []).map((c, i) => `<option value="${esc(c.name)}" ${c.name === TI.cls ? "selected" : ""}>${esc(tiClsName(c, i))}${(c.asc || []).length ? "" : " — нет в этой выгрузке"}</option>`).join("");
-  const cl = (T?.classes || []).find(c => c.name === TI.cls); const a10L = !(cl?.asc || []).length ? A10_SRC.filter(x => x[0] === TI.cls) : [], a10c = S.tree.my?.a10?.asc || "";
-  el.querySelector(".ti-asc").innerHTML = `<option value="">возвышение…</option>` + (cl?.asc || []).map(a => `<option value="${esc(a.id)}" ${a.id === TI.asc ? "selected" : ""}>${esc(tiAscName(a))}</option>`).join("")
+  const cl = (T?.classes || []).find(c => c.name === TI.cls); const a10L = !(cl?.asc || []).filter(a => !a.hidden).length ? A10_SRC.filter(x => x[0] === TI.cls) : [], a10c = S.tree.my?.a10?.asc || "";
+  el.querySelector(".ti-asc").innerHTML = `<option value="">возвышение…</option>` + (cl?.asc || []).filter(a => !a.hidden || a.id === TI.asc).map(a => `<option value="${esc(a.id)}" ${a.id === TI.asc ? "selected" : ""}>${esc(tiAscName(a))}</option>`).join("")
     + a10L.map(([, n]) => `<option value="a10:${esc(n)}" ${n === a10c ? "selected" : ""}>${esc(n)} · 1.0 (узлы с vaal.tools)</option>`).join("");
   const lb = el.querySelector('[data-ti="lang"]'); if (lb) lb.textContent = tiRuOn() ? "язык: RU" : "язык: EN";
   const hb = el.querySelector('[data-ti="hide"]'); if (hb) hb.textContent = S.cfg.tree?.hideMap ? "показать карту" : "скрыть карту";
@@ -6163,6 +6230,7 @@ async function tiSetVersion(label, cmp) {
   TI.A = TI.cmp && TI.cmp !== label ? await tiEnsure(TI.cmp) : null;
   if (TI.A) { const d = treeDiff(TI.A, TI.T); TI.diff = { add: new Set(d.added.map(x => x.id)), chg: new Set(d.changed.map(x => x.id)), chgMap: new Map(d.changed.map(x => [x.id, x])), removed: d.removed }; } else TI.diff = null;
   tiControls(); if (!TI.view) tiFit(); else tiDraw(); tiSummary(); tiStatus();
+  tiRuaLoad().then(() => { if (!S.sample) TI.todoN = tiRuaTodo().length; tiDraw(); tiSummary(); tiControls(); tiStatus(); if ((S.cfg.tree?.lang || "ru") === "ru") tiTranslateAi(); });
 }
 function tiCreate() {
   const el = document.createElement("div"); el.className = "card"; el.style.marginBottom = "12px";
