@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.54.0",
+  "version": "2.54.2",
   "date": "2026-12-11",
-  "notes": "Дерево 1.0 с возвышениями Дуэлянта и Бандита (данные tabletopcore.io) прямо на карте; русские тексты: poe2db для неизменённых узлов, ИИ-перевод новых (в версии в Claude)",
-  "sha256": "e53b34c7733939dff2074a35ab85c7c7c66e6e1b7cb1e97cf464806aee3cdf5e",
+  "notes": "День старта: дерево проверяется каждые 5 минут, при обновлении выгрузки — сигнал со списком изменений и автопереключение на новую версию",
+  "sha256": "7777c8c8bf275419abec5ad6a3da27861153c3baaeddba9620a4662d81ee2a20",
   "file": "index.html"
  },
- "signature": "2abdfb63d8a33e00e36ae5aa2043796b29f1ca3a3e30569b18e217e3e67c6b18f0c731b341a47ae607d934229a4de6c735eeecc434efdacb1d3d727362869925",
+ "signature": "b86a98d9e99f544e5802459511e7c04bec27adfbe9677bd20a3b912f76b9cd2fe9a7175a12253055b627cb4b3ccc60b8c587bdf9bb5dec9e38e5a29921c6f0fd",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
