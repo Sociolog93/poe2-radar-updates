@@ -1,16 +1,16 @@
 {
  "manifest": {
   "app": "poe2-meta-radar-daily",
-  "created": "2026-12-11T16:57:54.389Z",
+  "created": "2026-12-12T00:15:56.876Z",
   "from": "Sociolog",
   "guides": 27,
-  "lots": 24803,
+  "lots": 24859,
   "parts": "guides,market,analysis,kb",
-  "seq": 74,
-  "sha256": "b8af0f29459483c79e6cfe4d939fb17722da9be3c13f076021872fdf0a963236",
-  "size": 21925336,
+  "seq": 75,
+  "sha256": "b52a8ebb228ae1c59dbaa35a33bce382d36c9709f0554f37efab9fca23c55e58",
+  "size": 22214157,
   "version": "2.55.3"
  },
- "signature": "9292c918130b39ef2cd8645fafbc41c22579cc68a601bdf8c8365a573e1d04238af0acc5ec318316c5cfb74c9184c3a5db733191a7a8cc013e2347610f47791f",
+ "signature": "6a94b739407e1d4002029cb36be4e65a0602dc8f449f0b1118f7df84b940bd222d81449b1158e7d7af6f818421a879d291bb0f06131202357291775cd40c7c85",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
