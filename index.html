@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.55.4";
+const APP_VERSION = "2.56.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -995,6 +995,7 @@ const PRIO_DEF = [{ h: "@Unstoppablebtw", name: "Unstoppable" }, { h: "@poebota"
 // 2.52.3: каналы, которые пользователь попросил отслеживать в приоритете
 const PRIO_ADD_1 = [{ h: "@AgroMorphHighlights", name: "AgroMorph Highlights" }, { h: "@madarapoe", name: "madarapoe" }, { h: "@Fubgun", name: "Fubgun" },
   { h: "@Ruetoo0023", name: "Ruetoo" }, { h: "@jungroan", name: "jungroan" }, { h: "@DimL-s8m", name: "DimL" }, { h: "@TheLxstRxnin", name: "TheLxstRxnin" }];
+const PRIO_ADD_2 = [{ h: "@Qordes", name: "Qordes", id: "UCCXEtIRlbRngj0RaP2q8DeQ" }];
 const prioList = () => (S.cfg.prioAuthors ||= { list: PRIO_DEF.map(x => ({ ...x })) }).list;
 let PRIO_IDS = null, PRIO_TS = 0;
 function prioIds() { if (PRIO_IDS && Date.now() - PRIO_TS < 60000) return PRIO_IDS; const map = S.cfg.youtube?.campChannelIds || {};
@@ -2765,6 +2766,8 @@ $("#main").addEventListener("click", async e => {
   if (a === "vt-now") { e.preventDefault(); const st = S.jobs["vaal.tools"] ||= {}; e.target.textContent = "проверяю…";
     try { st.info = await collectVaalTools(true); st.ok = true; } catch (err) { st.ok = false; st.info = err.message; } st.ts = now(); log("vaal.tools: " + st.info); render(); return; }
   if (a === "g-arch") { e.preventDefault(); GV.arch = !GV.arch; render(); return; }
+  if (a === "myg-add") { e.preventDefault(); const m = $("#myg-msg"); try { const id = await guideFromLink($("#myg-in")?.value); render(); openGuide(id, true); } catch (err) { if (m) m.textContent = err.message; } return; }
+  if (a === "myg-del") { e.preventDefault(); S.cfg.myGuides = myGuides().filter(x => x !== e.target.closest("[data-id]").dataset.id); await writeJson("config.json", S.cfg); render(); return; }
   if (a === "prio-add") { e.preventDefault(); const m = $("#prio-msg"); try { const t = await prioAdd($("#prio-in")?.value); render(); const m2 = $("#prio-msg"); if (m2) m2.textContent = t; } catch (err) { if (m) m.textContent = err.message; } return; }
   if (a === "prio-del") { e.preventDefault(); prioList().splice(+e.target.dataset.i, 1); PRIO_IDS = null; await writeJson("config.json", S.cfg); render(); return; }
   if (a === "st-cls") { e.preventDefault(); STV.cls = e.target.dataset.v; render(); return; }
@@ -6777,6 +6780,33 @@ function watchHtml() {
   const J = S.jobs["Патч-ноуты GGG"] || {};
   return barWrap("watch", `🔥 Режим патча — ещё ${watchLeft()} · форум GGG и переводы каждые ${WATCH_MIN.patch} мин${J.ts ? ` · проверено ${ago(J.ts)} назад` : ""}`, watchFull());
 }
+// ---------- гайд по ссылке: видео YouTube и/или письменный гайд (Mobalytics, Maxroll, poe2db…) ----------
+const myGuides = () => (S.cfg.myGuides ||= []);
+async function guideFromLink(raw) {
+  raw = String(raw || "").trim(); const urls = [...new Set(raw.match(/https?:\/\/[^\s"'<>]+/g) || [])]; if (!urls.length) throw new Error("вставьте ссылку на видео или гайд");
+  if (!S.sample) throw new Error("гайд по ссылке делает ИИ — он есть в версии радара в Claude");
+  const yt = urls.map(u => u.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/)?.[1]).find(Boolean);
+  let id;
+  if (yt) { id = "youtube:" + yt;
+    const key = S.cfg.youtube?.apiKey;
+    if (!S.videos[id] && key) { const r = await http("https://www.googleapis.com/youtube/v3/videos?" + new URLSearchParams({ part: "snippet,statistics", id: yt, key }), { minGap: 0.3, priority: true }); const it = r.items?.[0], sn = it?.snippet;
+      if (!sn) throw new Error("видео не найдено");
+      const v = { id, source: "youtube", trusted: true, title: sn.title || "", channel: sn.channelTitle, channelId: sn.channelId, url: "https://www.youtube.com/watch?v=" + yt, published: Math.floor(Date.parse(sn.publishedAt) / 1000) || 0, lang: sn.defaultAudioLanguage || detectLang((sn.title || "") + (sn.description || "").slice(0, 200)), description: sn.description, views: +it.statistics?.viewCount || 0 };
+      upsertVideo(v); if (!S.videos[id]) S.videos[id] = { ...v, firstSeen: now(), analyzed: 0, stats: [[now(), v.views]], description: (v.description || "").slice(0, 5000) }; }
+    if (!S.videos[id]) S.videos[id] = { id, source: "youtube", title: "Видео " + yt, channel: "", url: "https://www.youtube.com/watch?v=" + yt, published: now(), lang: "en", description: urls.join("\n"), firstSeen: now(), analyzed: 0, stats: [] };
+  } else { const u = urls[0]; id = "web:" + md5(u).slice(0, 12);
+    S.videos[id] ||= { id, source: "web", title: decodeURIComponent(u.split("/").filter(Boolean).pop() || u).replace(/[-_]/g, " ").replace(/\?.*$/, ""), channel: new URL(u).hostname.replace(/^www\./, ""), url: u, published: now(), lang: "en", description: u, firstSeen: now(), analyzed: 0, stats: [] }; }
+  S.videos[id].topic ||= "build"; S.videos[id].mine = true;
+  const extra = urls.filter(u => u !== S.videos[id].url); if (extra.length) { const ex = S.guideExtra[id] ||= { urls: [] }; ex.urls = [...new Set([...extra, ...L(ex.urls)])]; await writeJson("guide-extra.json", S.guideExtra); }
+  if (!myGuides().includes(id)) myGuides().unshift(id); await writeJson("config.json", S.cfg);
+  return id;
+}
+function myGuidesHtml() {
+  const L0 = myGuides().filter(id => S.videos[id] || S.guides[id]);
+  return `<div class="card" style="margin-bottom:12px"><h3>📌 Мои гайды</h3><p class="muted sm" style="margin:2px 0 6px">Вставь ссылку на видео и/или письменный гайд (Mobalytics, Maxroll, poe2db, PoB) — можно обе через пробел. Радар соберёт подробный гайд на русском с учётом патчей 1.0.</p>
+    ${L0.length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">${L0.map(id => { const g = S.guides[id], v = S.videos[id] || {}; return `<span class="tag"><span data-guide="${esc(id)}" style="cursor:pointer;text-decoration:underline">${esc(g?.data?.title_ru || v.title || id)}</span>${g ? "" : GB_BUSY[id] ? " · готовлю…" : " · ещё не собран"} <a href="#" data-act="myg-del" data-id="${esc(id)}" title="убрать из списка">✕</a></span>`; }).join("")}</div>` : ""}
+    <div class="row"><input id="myg-in" placeholder="https://youtu.be/…  https://mobalytics.gg/poe-2/builds/…" style="flex:1"><button class="btn pri" data-act="myg-add">Собрать гайд</button></div><span id="myg-msg" class="muted sm"></span></div>`;
+}
 function prioHtml() { return barWrap("prio", `⭐ Приоритетные авторы: ${prioList().map(x => esc(x.name || x.h || x.id)).join(", ")}`, prioFull()); }
 function leaguePlanHtml() {
   const ph = lpPhase(), c = lpCfg(); if (!ph) return leaguePlanFull();
@@ -7432,8 +7462,8 @@ const VIEWS = {
     const arch = Object.keys(S.guides).filter(id => S.guides[id].archived);
     const ids = Object.keys(S.guides).filter(id => GV.arch ? S.guides[id].archived : !S.guides[id].archived).sort((a, b) => S.guides[b].ts - S.guides[a].ts);
     const archBar = arch.length || GV.arch ? `<p class="muted sm">${GV.arch ? `Архив: ${arch.length} гайдов — дубли объединённых билдов и гайды по видео до патча. <a href="#" data-act="g-arch">к актуальным гайдам</a>` : `В архиве ${arch.length} устаревших гайдов (дубли и сделанные по видео до патча). <a href="#" data-act="g-arch">показать архив</a>`}</p>` : "";
-    if (!ids.length) return prioHtml() + bpCardHtml() + archBar + (S.sample ? '<div class="empty">Разборов пока нет. Нажмите «Разбор» у любого видео на вкладках «Билды», «Фарм», «Крафт», «Горячие видео» или «Все видео»: Claude составит пошаговый гайд на русском.</div>' : '<div class="empty">Гайдов пока нет. Их можно получить от друга: «Настройки» → «Обмен с друзьями» → «Импорт».</div>');
-    return prioHtml() + bpCardHtml() + archBar + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
+    if (!ids.length) return myGuidesHtml() + prioHtml() + bpCardHtml() + archBar + (S.sample ? '<div class="empty">Разборов пока нет. Нажмите «Разбор» у любого видео на вкладках «Билды», «Фарм», «Крафт», «Горячие видео» или «Все видео»: Claude составит пошаговый гайд на русском.</div>' : '<div class="empty">Гайдов пока нет. Их можно получить от друга: «Настройки» → «Обмен с друзьями» → «Импорт».</div>');
+    return myGuidesHtml() + prioHtml() + bpCardHtml() + archBar + `<div class="grid">${ids.map(id => { const d = S.guides[id].data || {}, v = S.videos[id] || {};
       const tp = S.guides[id].topic || "build", isC = S.guides[id].combo, sub = isC ? `сводный · ${L(S.guides[id].videoIds).length} видео · ${S.guides[id].key}` : tp === "farm" ? d.mechanic : tp === "craft" ? [d.target, d.method].filter(Boolean).join(" · ") : [d.class, d.ascendancy, d.main_skill].filter(Boolean).join(" · ");
       return `<div class="card"><span class="tag">${esc(TOPIC_RU[tp])}</span>${isC ? '<span class="tag tr">сводный</span>' : ""}${S.guides[id].imported ? '<span class="tag new">от друга</span>' : ""}${S.guides[id].archived ? `<span class="tag">архив: ${esc(S.guides[id].archived)}</span>` : ""}<h3>${esc(d.title_ru || (isC ? S.guides[id].key : v.title) || id)}</h3><p class="muted">${esc(sub || "")}</p>
         <p>${esc((d.summary || "").slice(0, 220))}</p><div class="row"><button class="btn pri" data-guide="${esc(id)}">Открыть гайд</button><span class="muted">${ago(S.guides[id].ts)} назад</span></div></div>`; }).join("")}</div>`;
@@ -8014,6 +8044,8 @@ async function start() {
     k.telegram = [...new Set([...(k.telegram || []), "podval_batona"])]; k.channels = [...new Set([...(k.channels || []), "UC_8Snc__m__BwwjN6kTUYiQ"])];
     S.cfg.srcBaton = 1; await writeJson("config.json", S.cfg); }
   if (!S.cfg.prioAdd1) { const PL = prioList(); for (const x of PRIO_ADD_1) if (!PL.some(y => (y.h || "").toLowerCase() === x.h.toLowerCase())) PL.push({ ...x }); S.cfg.prioAdd1 = 1; PRIO_IDS = null; }
+  if (!S.cfg.mygSeed1 && S.sample) { S.cfg.mygSeed1 = 1; setTimeout(async () => { try { const id = await guideFromLink("https://www.youtube.com/watch?v=LL9x5SGiI28 https://mobalytics.gg/poe-2/builds/cyclone-duelist-build-leveling-starter"); await buildGuide(id); S.guides[id] && addAlert("guide", id, `📌 Гайд перенесён в «Мои гайды»: ${S.guides[id].data?.title_ru || S.videos[id]?.title}`, 9999, {}); if (tab === "guides") render(); } catch (e) { log("Мой гайд (Cyclone Master at Arms): " + e.message); S.cfg.mygSeed1 = 0; } }, 15000); }
+  if (!S.cfg.prioAdd2) { const PL = prioList(); for (const x of PRIO_ADD_2) if (!PL.some(y => (y.h || "").toLowerCase() === x.h.toLowerCase() || (x.id && y.id === x.id))) PL.push({ ...x }); S.cfg.prioAdd2 = 1; PRIO_IDS = null; }
   { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb), want = prioList().map(x => x.id || x.h).filter(Boolean); // каналы приоритетных авторов всегда читаются целиком
     const add = want.filter(h => !L(k.channels).includes(h)); if (add.length) { k.channels = [...L(k.channels), ...add]; S.topicDue.youtube = 0; await writeJson("config.json", S.cfg); } }
   if (!S.cfg.srcBaton2) { const k = S.cfg.craftKb ||= structuredClone(DEFAULT_CONFIG.craftKb); // 2.50.1: основной YouTube Батона — @poebota (гайды)
