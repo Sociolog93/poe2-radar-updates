@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.55.4",
-  "date": "2026-12-11",
-  "notes": "Перевод дерева больше не встаёт, пока проверяется poe2db; таймаут ответа ИИ; видео авторов точнее раскладываются по разделам, без дублей сигналов",
-  "sha256": "c0c75350c9bb46b5b40365be8e07425569c6504355ee6fdedfac1ed94797e382",
+  "version": "2.56.0",
+  "date": "2026-12-12",
+  "notes": "«Мои гайды»: подробный гайд по ссылке на видео и письменный гайд (Mobalytics, Maxroll, poe2db)",
+  "sha256": "4e9bb4a707652cecee28e5d5f8a867f797a00db10cf90b63f362eb07d0bc03a9",
   "file": "index.html"
  },
- "signature": "2f525fe91d8799fa9c988566647550170dc96e26e4be899d22e4055909ba006a0d9a5c4a7ea8a095a2c47d0e3b306e27398a3e5318825bc87a05e14a4a957823",
+ "signature": "0f329bfd2c580b782a4ee450fc1396d3fa4f7a15f9a7211af4e4c50c0c16b76248851bcd3ef3a94096edff38956b0192dbc64d9820d5e0cde665863326eaa661",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
