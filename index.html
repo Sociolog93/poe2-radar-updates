@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.56.0";
+const APP_VERSION = "2.56.1";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -3485,7 +3485,7 @@ function miniSpark(it) {
   return `<svg width="72" height="22" viewBox="0 0 72 22"><polyline fill="none" stroke="${col}" stroke-width="1.6" points="${pts}"/></svg>`;
 }
 const CAT_RU = { Currency: "Валюта", Fragments: "Фрагменты", Abyss: "Бездна", UncutGems: "Неогранённые камни", LineageSupportGems: "Поддержки родословной",
-  Essences: "Эссенции", SoulCores: "Ядра душ", Idols: "Идолы", Runes: "Руны", Ritual: "Ритуал", Expedition: "Экспедиция", Delirium: "Делириум",
+  Essences: "Эссенции", SoulCores: "Ядра душ", Idols: "Идолы", Runes: "Руны", Ritual: "Ритуал: знамения и саги", Expedition: "Экспедиция", Delirium: "Делириум",
   Breach: "Разлом", Verisium: "Верисий", UniqueWeapons: "Уник. оружие", UniqueArmours: "Уник. броня", UniqueAccessories: "Уник. бижутерия",
   UniqueFlasks: "Уник. флаконы", UniqueCharms: "Уник. талисманы", UniqueJewels: "Уник. самоцветы", UniqueSanctumRelics: "Реликвии",
   UniqueTablets: "Уник. скрижали", PrecursorTablets: "Скрижали предтеч" };
@@ -8021,6 +8021,8 @@ async function start() {
     if (S.cfg.ui.hiddenTabs.includes("pc") && S.cfg.pc) S.cfg.pc.on = false;
     S.cfg.cfgVersion = 9; await writeJson("config.json", S.cfg);
   }
+  // 2.56.1: в старых настройках не было части категорий обмена (саги и знамения — в Ritual, идолы, экспедиция, бездна, делириум, разлом, верисиум)
+  if (!S.cfg.ninjaEx2 && S.cfg.ninja?.exchange) { for (const t of DEFAULT_CONFIG.ninja.exchange) if (!S.cfg.ninja.exchange.includes(t)) S.cfg.ninja.exchange.push(t); S.cfg.ninjaEx2 = 1; }
   if ((S.cfg.cfgVersion || 1) < 7) { // 2.10: POESESSID больше не используется и удаляется; таблетки в ценах poe.ninja
     if (S.cfg.trade) delete S.cfg.trade.poesessid;
     for (const t of ["UniqueTablets", "PrecursorTablets"]) if (!S.cfg.ninja.items.includes(t)) S.cfg.ninja.items.push(t);
