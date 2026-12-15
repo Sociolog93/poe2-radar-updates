@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.57.4";
+const APP_VERSION = "2.58.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -190,6 +190,7 @@ const DEFAULT_CONFIG = {
   gamelog: { path: "", enabled: true, historyMB: 60 },
   lootfilter: { enabled: false, auto: true, everyMin: 60, minMoves: 3, strictness: "2-SEMI-STRICT", thresholds: { s: 5, a: 1, b: 0.25, c: 0.05, d: 0.01 },
     uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", fubgun: "auto", swords: false, hideMagicId: true, unTopOnly: true, lowIlvlMaps: true },
+  runeforge: { minGainDiv: 1, minRatio: 2, minPlainLots: 10, minRuneLots: 5 },
   signals: { spikeMinDiv: 1, priceSpikePct24h: 40, priceMinListings: 10, priceMinValue: 0.05, trendingMinVideos: 3,
     trendingGrowth: 2.0, hotViewsPerHour: 2000, newArchetypeHours: 48 },
   dictionary: { skills: {}, ascendancies: {}, classes: {} },
@@ -3279,6 +3280,58 @@ function metaCraftHtml(limit = 8) {
     ${x.vids.concat(x.posts).length ? `<ul class="v">${x.vids.concat(x.posts).slice(0, 4).map(v => `<li><a href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener">${esc(v.titleRu || v.title)}</a> ${gBtn(v.id)}</li>`).join("")}</ul>` : ""}
     ${x.vids.length >= 2 ? comboBtn("craft", "Метовый крафт: " + x.name, x.vids.map(v => v.id)) : ""}</div>`).join("")}</div>`;
 }
+// ---------- Перековка уников: тот же уник на обычной базе и на Runeforged/Runemastered (Наковальня веризия) ----------
+// Перекованные уники стоят заметно дороже: можно купить или найти обычный, перековать веризием и продать.
+// Стоимость самой перековки радар не знает (рецепты и цена в веризии различаются) — показываем цену веризия для ориентира.
+const RF_RX = /^(Runeforged|Runemastered)\s+(.+)$/;
+function runeforgeRows() {
+  const c = { minGainDiv: 1, minRatio: 2, minPlainLots: 10, minRuneLots: 5, ...(S.cfg.runeforge || {}) }, by = new Map();
+  for (const p of priceRows()) {
+    if (p.kind !== "it" || p.corrupted || !/^Unique/.test(p.cat || "")) continue;
+    const div = toDivine(p.value, p.unit); if (div == null) continue;
+    const m = (p.base || "").match(RF_RX), g = by.get(p.name) || { plain: [], rune: [] };
+    (m ? g.rune : g.plain).push({ ...p, div, kindRf: m ? m[1] : null, plainBase: m ? m[2] : p.base });
+    by.set(p.name, g);
+  }
+  const out = [];
+  for (const [name, g] of by) {
+    const plain = g.plain.filter(x => (x.listings || 0) >= c.minPlainLots).sort((a, b) => a.div - b.div)[0];
+    if (!plain) continue;
+    for (const r of g.rune) {
+      if ((r.listings || 0) < c.minRuneLots) continue;
+      const gain = r.div - plain.div, ratio = plain.div > 0 ? r.div / plain.div : 99;
+      out.push({ name, plain, rune: r, gain, ratio, good: gain >= c.minGainDiv && ratio >= c.minRatio });
+    }
+  }
+  return out.sort((a, b) => b.gain - a.gain);
+}
+function verisiumPrices() {
+  const out = [];
+  for (const p of priceRows()) if (/^(Exceptional |Liquid )?Verisium$/.test(p.name || "")) out.push(`${esc(ruName(p.name) || p.name)} ≈ ${+(+toDivine(p.value, p.unit) * 100).toPrecision(3)} div за 100`);
+  return out;
+}
+function runeforgeHtml(limit = 12) {
+  const rows = runeforgeRows(), good = rows.filter(r => r.good), show = (RXB.rfAll ? rows : good).slice(0, RXB.rfAll ? 80 : limit);
+  const f = x => x.toFixed(x < 1 ? 2 : 1), lots = n => `<span class="muted sm">(${n} лот.)</span>`;
+  const vp = verisiumPrices();
+  return `<div class="card" style="margin-bottom:12px"><h3>⚒️ Перековка уников</h3>
+    <p class="muted sm">Тот же уникальный предмет на обычной базе и на базе Runeforged/Runemastered (Наковальня веризия, рецепт для уников открывается в 3-м акте квеста Farrow). Разница — сколько можно заработать, если купить или найти обычный, перековать и продать.
+    <b>Стоимость перековки не учтена</b>: сколько веризия нужно на конкретный уник, радар не знает.${vp.length ? " Цены веризия: " + vp.join(" · ") + "." : ""} Цены poe.ninja, без осквернённых; мало лотов — цена может быть случайной.</p>
+    ${show.length ? `<div class="scroll"><table class="pt"><tr><th></th><th>Уник</th><th class="n">Обычный, div</th><th class="n">Перекованный, div</th><th class="n">Разница</th><th class="n">×</th></tr>
+      ${show.map(r => `<tr><td class="icell">${(r.rune.icon || r.plain.icon) ? iconImg(r.rune.icon || r.plain.icon, 30) : ""}</td><td><b>${esc(r.name)}</b><div class="muted sm">${esc(r.plain.base || "")} → ${esc(r.rune.base)}</div></td>
+        <td class="n">${f(r.plain.div)} ${lots(r.plain.listings || 0)}</td><td class="n">${f(r.rune.div)} ${lots(r.rune.listings || 0)}</td><td class="n"><b class="${r.gain >= 0 ? "up" : "down"}">${r.gain >= 0 ? "+" : ""}${f(r.gain)}</b></td><td class="n">${r.ratio >= 99 ? "—" : r.ratio.toFixed(1)}</td></tr>`).join("")}</table></div>`
+      : `<p class="muted">${rows.length ? "Сейчас нет пар с выгодой от " + (S.cfg.runeforge?.minGainDiv ?? 1) + " div." : "В ценах poe.ninja пока нет пар «обычный уник — перекованный»."}</p>`}
+    <p class="sm" style="margin:6px 0 0">${good.length} выгодных из ${rows.length} пар · <a href="#" data-act="rf-all">${RXB.rfAll ? "только выгодные" : "показать все пары"}</a></p></div>`;
+}
+async function runeforgeSignals() {
+  const fresh = [];
+  for (const r of runeforgeRows().filter(x => x.good).slice(0, 5)) {
+    const m = `Перековка: ${r.name} — обычный ${r.plain.div.toFixed(2)} div (${r.plain.listings} лот.), ${r.rune.kindRf} ${r.rune.div.toFixed(2)} div (${r.rune.listings} лот.): +${r.gain.toFixed(2)} div, ×${r.ratio >= 99 ? "много" : r.ratio.toFixed(1)}. Стоимость перековки веризием не учтена.`;
+    if (addAlert("runeforge", r.name + "|" + r.rune.kindRf, m, 24 * 2, { ref: r.rune.id, icon: r.rune.icon || r.plain.icon || null })) fresh.push(m);
+  }
+  for (const m of fresh) await notify(m);
+  return fresh.length;
+}
 async function metaCraftSignals() {
   const fresh = [];
   for (const x of metaCraftCandidates().slice(0, 5)) {
@@ -3494,7 +3547,7 @@ const PF = { cat: "all", q: "", key: "ch24", dir: "desc", minVal: "", minList: "
 
 // Группы сигналов: каждую можно выключить на вкладке «Сигналы» (выключенная не попадает в список и не шлёт уведомлений)
 const ALERT_GROUPS = [["build", "Билды и горячие видео", ["trend", "new", "hot"]], ["price", "Цены", ["price"]], ["trade", "Вотчлист торговли", ["trade"]],
-  ["metacraft", "Метовые крафты", ["metacraft"]], ["kb", "Гайды и видео по крафту", ["craftkb", "craftkb-upd", "craftkb-vid"]], ["tg", "Посты Telegram-каналов", ["craftkb-tg"]],
+  ["metacraft", "Метовые крафты", ["metacraft"]], ["runeforge", "Перековка уников (Runeforged/Runemastered)", ["runeforge"]], ["kb", "Гайды и видео по крафту", ["craftkb", "craftkb-upd", "craftkb-vid"]], ["tg", "Посты Telegram-каналов", ["craftkb-tg"]],
   ["patch", "Патч-ноуты GGG", ["patch", "patch-imp", "patch-upd"]], ["tree", "Пассивное дерево", ["tree"]], ["leak", "Новости 1.0", ["leak"]], ["new10", "Новинки 1.0 на poe2db", ["newitems"]], ["vt", "vaal.tools: превью и находки", ["vaaltools"]], ["unst", "Сайт Unstoppable: новые страницы и снайп", ["unst"]], ["guide", "Автогайды и стартеры", ["guide"]], ["league", "Новая лига", ["league"]]];
 const alertGroup = kind => (ALERT_GROUPS.find(g => g[2].includes(kind)) || [kind])[0];
 const alertOff = kind => !!S.cfg.alertsOff?.[alertGroup(kind)];
@@ -3554,8 +3607,8 @@ async function runSignals() {
       if (addAlert("leak", x.id, m, 24 * 30)) { fresh.push(m); k++; }
     } }
   for (const m of fresh) await notify(m);
-  const mcN = await metaCraftSignals();
-  return `новых сигналов: ${fresh.length + mcN}`;
+  const mcN = await metaCraftSignals(), rfN = alertOff("runeforge") ? 0 : await runeforgeSignals();
+  return `новых сигналов: ${fresh.length + mcN + rfN}`;
 }
 async function notify(text, opts = {}) {
   const n = S.cfg.notify;
@@ -7510,12 +7563,12 @@ const VIEWS = {
       <p class="sm" style="margin-top:8px"><label class="chk"><input type="checkbox" id="al-desk" ${n.desktop ? "checked" : ""}> Всплывающие уведомления Windows</label>
       ${n.telegramToken && n.telegramChat ? ` <label class="chk"><input type="checkbox" id="al-tg" ${n.telegramOff ? "" : "checked"}> Сообщения в Telegram</label>` : ""}</p>
       <p class="muted sm">Выключенная группа не попадает в список и не присылает уведомлений. Telegram-каналы теперь дают сигнал только на посты про игру и крафт.</p></details>`;
-    const a = [...S.alerts].reverse().filter(x => !alertOff(x.kind));
-    if (!a.length) return set + '<div class="empty">Сигналов пока нет.</div>';
-    const kinds = { trend: "Растёт", new: "Новый", hot: "Видео", price: "Цена", trade: "Вотчлист", metacraft: "Крафт", leak: "1.0", craftkb: "Гайд", "craftkb-upd": "Гайд", "craftkb-vid": "Видео", "craftkb-tg": "Telegram", patch: "Патч", "patch-imp": "Патч", "patch-upd": "Патч", tree: "Дерево" };
+    const a = [...S.alerts].reverse().filter(x => !alertOff(x.kind)), rf = alertOff("runeforge") ? "" : runeforgeHtml();
+    if (!a.length) return set + rf + '<div class="empty">Сигналов пока нет.</div>';
+    const kinds = { trend: "Растёт", new: "Новый", hot: "Видео", price: "Цена", trade: "Вотчлист", metacraft: "Крафт", runeforge: "Перековка", leak: "1.0", craftkb: "Гайд", "craftkb-upd": "Гайд", "craftkb-vid": "Видео", "craftkb-tg": "Telegram", patch: "Патч", "patch-imp": "Патч", "patch-upd": "Патч", tree: "Дерево" };
     const byName = new Map(); for (const it of Object.values(S.prices.items || {})) if (it.icon && it.name && !byName.has(it.name.toLowerCase())) byName.set(it.name.toLowerCase(), it.icon);
     const withIcons = a.some(x => alertIcon(x, byName));
-    return set + `<div class="scroll"><table><tr><th class="n">Когда</th><th>Тип</th>${withIcons ? "<th></th>" : ""}<th>Сообщение</th></tr>${a.map(x => { const ic = withIcons ? alertIcon(x, byName) : null; return `<tr><td class="n muted">${ago(x.ts)}</td><td>${kinds[x.kind] || esc(x.kind)}</td>${withIcons ? `<td class="icell">${ic ? iconImg(ic, 32) : ""}</td>` : ""}
+    return set + rf + `<div class="scroll"><table><tr><th class="n">Когда</th><th>Тип</th>${withIcons ? "<th></th>" : ""}<th>Сообщение</th></tr>${a.map(x => { const ic = withIcons ? alertIcon(x, byName) : null; return `<tr><td class="n muted">${ago(x.ts)}</td><td>${kinds[x.kind] || esc(x.kind)}</td>${withIcons ? `<td class="icell">${ic ? iconImg(ic, 32) : ""}</td>` : ""}
       <td style="white-space:pre-wrap">${esc(alMsg(x)).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</td></tr>`; }).join("")}</table></div>`;
   },
   videos() {
@@ -7584,7 +7637,7 @@ const VIEWS = {
   start() { return leagueStartView(); },
   market() { return marketView(); },
   farm() { return topicView("farm"); },
-  craft() { return craftHelperHtml() + topicView("craft"); },
+  craft() { return craftHelperHtml() + runeforgeHtml(8) + topicView("craft"); },
   guides() {
     const arch = Object.keys(S.guides).filter(id => S.guides[id].archived);
     const ids = Object.keys(S.guides).filter(id => GV.arch ? S.guides[id].archived : !S.guides[id].archived).sort((a, b) => S.guides[b].ts - S.guides[a].ts);
@@ -7866,6 +7919,7 @@ $("#main").addEventListener("click", async e => {
   const bgd = e.target.closest("[data-bpguide]"); if (bgd) { e.preventDefault(); const id = bgd.dataset.bpguide, g = S.guides[id];
     if (g) bpLoad(async () => { const r = await bpFromInput(g.pobUrl || g.pobCode); r.build.name = (g.data?.title_ru || g.key || r.build.name).slice(0, 70); if (g.pobUrl) r.build.link = g.pobUrl; r.guide = id; return r; }); return; }
   const act = e.target.closest("[data-act]")?.dataset.act; if (!act) return;
+  if (act === "rf-all") { e.preventDefault(); RXB.rfAll = !RXB.rfAll; return render(); }
   if (act === "bp-make") return bpLoad(() => bpFromInput(BP.src));
   if (act === "bp-ru" && BP.cur) { BP.busy = true; BP.msg = "ИИ пишет русские подсказки…"; render();
     try { const g = BP.cur.guide && S.guides[BP.cur.guide]; const r = await bpRussify(BP.cur.build, g ? JSON.stringify(g.data || {}) : ""); BP.cur.build = r.build; BP.cur.ru = r.n; BP.msg = `Готово: русских подсказок ${r.n}.`; }
