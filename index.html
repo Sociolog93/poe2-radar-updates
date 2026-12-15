@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.57.3";
+const APP_VERSION = "2.57.4";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -189,7 +189,7 @@ const DEFAULT_CONFIG = {
     bilibili: ["流放之路2 1.0", "流放之路2 新职业", "流放之路2 升华", "流放之路2 爆料", "流放之路2 解包", "POE2 1.0 前瞻"] },
   gamelog: { path: "", enabled: true, historyMB: 60 },
   lootfilter: { enabled: false, auto: true, everyMin: 60, minMoves: 3, strictness: "2-SEMI-STRICT", thresholds: { s: 5, a: 1, b: 0.25, c: 0.05, d: 0.01 },
-    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", fubgun: "auto", swords: false, hideMagicId: true, unTopOnly: true },
+    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", fubgun: "auto", swords: false, hideMagicId: true, unTopOnly: true, lowIlvlMaps: true },
   signals: { spikeMinDiv: 1, priceSpikePct24h: 40, priceMinListings: 10, priceMinValue: 0.05, trendingMinVideos: 3,
     trendingGrowth: 2.0, hotViewsPerHour: 2000, newArchetypeHours: 48 },
   dictionary: { skills: {}, ascendancies: {}, classes: {} },
@@ -3624,7 +3624,7 @@ function lfUnKeep(b, known, who, top) {
   }
   // правило «по базе» для уровня предмета ниже 82 — только для прокачки и ранних карт (как «on level» у NeverSink): в картах выше 75 белая база 78-го не нужна
   const ilMax = Math.min(...lines.map(l => +(l.match(/^\s*ItemLevel\s*<=?\s*(\d+)/) || [])[1]).filter(Number.isFinite));
-  if (top && ilMax < 82 && !lines.some(l => /^\s*(HasExplicitMod|UnidentifiedItemTier)\b/.test(l))) {
+  if (top && S.cfg.lootfilter.lowIlvlMaps === false && ilMax < 82 && !lines.some(l => /^\s*(HasExplicitMod|UnidentifiedItemTier)\b/.test(l))) {
     const i = lines.findIndex(l => /^\s*AreaLevel\s*<=?\s*\d+/.test(l));
     if (i < 0) lines.push("AreaLevel <= 75"); else if (+lines[i].match(/(\d+)/)[1] > 75) lines[i] = "AreaLevel <= 75";
   }
@@ -7297,7 +7297,7 @@ function campMiniBlock() {
 function lfReadForm() {
   if (!$("#lf-on")) return false;
     const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
-    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "", unstoppable: $("#lf-un")?.value || c.unstoppable || "auto", fubgun: $("#lf-fub")?.value || c.fubgun || "auto", hideMagicId: $("#lf-hmi") ? !!$("#lf-hmi").checked : c.hideMagicId !== false, swords: $("#lf-sw") ? !!$("#lf-sw").checked : !!c.swords });
+    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "", unstoppable: $("#lf-un")?.value || c.unstoppable || "auto", fubgun: $("#lf-fub")?.value || c.fubgun || "auto", hideMagicId: $("#lf-hmi") ? !!$("#lf-hmi").checked : c.hideMagicId !== false, lowIlvlMaps: $("#lf-lowil") ? !!$("#lf-lowil").checked : c.lowIlvlMaps !== false, swords: $("#lf-sw") ? !!$("#lf-sw").checked : !!c.swords });
     Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
       minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
       name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
@@ -7475,6 +7475,7 @@ const VIEWS = {
       <div class="row" style="align-items:center"><label for="lf-fub" style="margin:0">Правила Fubgun</label><select id="lf-fub" style="width:auto">${[["auto","авто: Early Mapping до 3-STRICT, Endgame Mapping строже"],["start","Early Mapping"],["end","Endgame Mapping"],["off","не добавлять"]].map(([v, t]) => `<option value="${v}" ${(c.fubgun || "auto") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <span class="sm muted">берутся из папки игры OnlineFilters — подпишитесь на <a href="https://www.pathofexile.com/item-filter/rXevKLIX" target="_blank">Early Mapping</a> и <a href="https://www.pathofexile.com/item-filter/vpoRlpHJ" target="_blank">Endgame Mapping</a> и зайдите в игру; его белые базы под крафт (ботинки, броня, оружие)${S.loot.last?.pre?.fub ? ` · в последней сборке: ${S.loot.last.pre.fubRules} правил` : S.loot.last?.pre?.fubMissing ? ` · <b>файл ${esc(S.loot.last.pre.fubMissing)} не найден</b>` : ""}</span></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-hmi" style="width:auto" ${c.hideMagicId !== false ? "checked" : ""}> в картах скрывать <b>опознанные синие</b> вещи, если на них нет модов из списков Unstoppable (белые базы под крафт остаются)</label></div>
+      <div class="row"><label style="margin:0"><input type="checkbox" id="lf-lowil" style="width:auto" ${c.lowIlvlMaps !== false ? "checked" : ""}> в картах показывать белые базы под крафт уровня предмета ниже 82 из правил Unstoppable (энергощит, уклонение, оружие T1/T2); без галочки — только до 75-го уровня зоны</label></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-sw" style="width:auto" ${c.swords ? "checked" : ""}> мечи (Дуэлист): на прокачке мечи с модами физ. урона, в эндгейме редкие мечи 82+ с тиром модов 4–5 — красная звезда и звук</label></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-hit" style="width:auto" ${c.hiTier !== false ? "checked" : ""}> все хай-тир базы: по 2 последние базы каждого типа защиты (броня, уклонение, ЭЩ, гибриды, рунные), оружия и флаконов; кольца, амулеты, пояса — все</label></div>
       <div class="row" style="align-items:center"><label style="margin:0"><input type="checkbox" id="lf-fc" style="width:auto" ${c.flaskCharm !== false ? "checked" : ""}> флаконы и обереги: лучшая база флакона жизни и маны (${esc(((S.baseCat.cls || {})["flask.life"]?.top || [])[0] || "—")}, ${esc(((S.baseCat.cls || {})["flask.mana"]?.top || [])[0] || "—")}) и все виды оберегов (${((S.baseCat.cls || {}).charm?.top || []).length}), белые и синие от уровня предмета</label>
