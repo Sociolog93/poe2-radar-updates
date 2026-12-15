@@ -1,12 +1,12 @@
 {
  "manifest": {
   "app": "poe2-meta-radar",
-  "version": "2.57.3",
+  "version": "2.57.4",
   "date": "2026-12-15",
-  "notes": "Лутфильтр: белые базы ниже 82-го уровня из правил Unstoppable показываются только до 75-го уровня зоны; синие опознанные без нужных модов и слабые базы в картах скрываются",
-  "sha256": "dd125d153e8e791318c2988b85856c85539189e9d082133aafdf2e272bffc5df",
+  "notes": "Лутфильтр: белые базы под крафт 75–81 (энергощит, уклонение, оружие T1/T2) снова видны в картах; ограничение до 75-го уровня зоны — галочкой",
+  "sha256": "a4e138b13a2396f8a9a55e0f89de516cbdb192f26f42b0d426fe14ffa447be13",
   "file": "index.html"
  },
- "signature": "a2f229b6a03b69668b7e74db19b8dbd0c845b4fd4b79ec170079c44dad50f551f9716c86fa59123df3374e4fc1cd839778611533f0d167c1a04d46c4db3172c2",
+ "signature": "69a8593ca18f223992ab9f1416b5b4cf33ba367988a672b0a6db6b13542eb909df31320ef622df14fb703809cf668bafacac47ea5206320e35fbca1b0e844753",
  "publicKey": "04bb8e10c875c77ad095654ef95c70cd0bc410e98d46773e5b309b308da37b4e6b30fa2f0ceaf26e6be5a1372c2bba6263589fd61fa67052dffffcc8ae645c3dea"
 }
