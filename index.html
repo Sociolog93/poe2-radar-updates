@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.56.1";
+const APP_VERSION = "2.57.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -189,7 +189,7 @@ const DEFAULT_CONFIG = {
     bilibili: ["流放之路2 1.0", "流放之路2 新职业", "流放之路2 升华", "流放之路2 爆料", "流放之路2 解包", "POE2 1.0 前瞻"] },
   gamelog: { path: "", enabled: true, historyMB: 60 },
   lootfilter: { enabled: false, auto: true, everyMin: 60, minMoves: 3, strictness: "2-SEMI-STRICT", thresholds: { s: 5, a: 1, b: 0.25, c: 0.05, d: 0.01 },
-    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "" },
+    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", swords: false },
   signals: { spikeMinDiv: 1, priceSpikePct24h: 40, priceMinListings: 10, priceMinValue: 0.05, trendingMinVideos: 3,
     trendingGrowth: 2.0, hotViewsPerHour: 2000, newArchetypeHours: 48 },
   dictionary: { skills: {}, ascendancies: {}, classes: {} },
@@ -3571,6 +3571,82 @@ async function notify(text, opts = {}) {
 // и добавляем сверху свои блоки: дорогие базы с «Рынка» и уникальные предметы выбранных билдов.
 // Фильтр отбирает только по базе (BaseType), а не по имени уникального предмета.
 const NS_REPO = "https://raw.githubusercontent.com/NeverSinkDev/NeverSink-Filter-for-PoE2/main/";
+// Сводная сборка: правила Unstoppable (его FilterBlade-правки NeverSink) и свои правила под мечи — поверх NeverSink
+const UN_FILTERS = { start: "https://unstoppablepoe.com/files/filters/UnstoppableStart.filter", end: "https://unstoppablepoe.com/files/filters/UnstoppableEndgame.filter" };
+const UN_SKIP_HIDE = /Alchemy Shard|Regal Shard|Artificer's|Jeweller's|Chance Shard/;
+async function lfGetUnstoppable(kind, force) {
+  const dir = S.dir + "/filters/unstoppable", file = `${dir}/${kind}.filter`, st = (S.loot.un ||= {});
+  await S.desktop.fs.mkdir(dir, { recursive: true });
+  let text = null;
+  if (force || !st[kind] || now() - st[kind].ts > 24 * 3600) {
+    try {
+      text = await http(UN_FILTERS[kind], { text: true, ua: "poe2-meta-radar (loot filter)" });
+      if (!/FilterBlade: Conditional Entry/.test(text) || text.length < 50000) throw new Error("скачался не фильтр Unstoppable");
+      await S.desktop.fs.writeFile(file, text, "utf8");
+      st[kind] = { ts: now(), version: (text.match(/^#\s*VERSION:\s*(\S+)/m) || [])[1] || "?" };
+    } catch (e) { log("Лутфильтр: не удалось скачать фильтр Unstoppable (" + e.message + "), беру сохранённый"); text = null; }
+  }
+  if (!text) { try { text = await S.desktop.fs.readFile(file, "utf8"); } catch (e) {} }
+  return text;
+}
+// Правила FilterBlade из фильтра Unstoppable с «якорем» — последним блоком NeverSink (тег $type/$tier) или waypoint перед правилом
+function lfUnCustoms(text) {
+  const out = []; let anchor = null;
+  for (const raw of text.split(/\r?\n\s*\r?\n/)) {
+    const ch = raw.split(/\r?\n/).filter(l => l.trim());
+    if (!ch.length) continue;
+    if (ch.some(l => l.includes("FilterBlade: Conditional Entry"))) { out.push({ anchor, lines: ch }); continue; }
+    const sh = ch.find(l => /^(Show|Hide|Minimal)\b/.test(l)), m = sh && sh.match(/\$type->\S+\s+\$tier->\S+/);
+    if (m) anchor = { tag: m[0] };
+    else { const w = ch.find(l => l.includes("Waypoint")); if (w) anchor = { wp: w.trim() }; }
+  }
+  return out;
+}
+// Что из правил Unstoppable не берём: скрытие уников по базам (у NeverSink они по ценам), камней, Jeweller's/Chance/Artificer's и осколков
+function lfUnKeep(b, known) {
+  const act = (b.lines.find(l => /^(Show|Hide)\b/.test(l)) || "").split(/\s/)[0], body = b.lines.join("\n");
+  if (act === "Hide" && (/Rarity\s+Unique/.test(body) || /"Skill Gems"|"Support Gems"/.test(body) || UN_SKIP_HIDE.test(body))) return null;
+  // базы, которых нет в NeverSink, убираем (игра не загрузит фильтр с несуществующей базой)
+  const lines = [];
+  for (const l of b.lines) {
+    const m = l.match(/^(\s*BaseType\s*(?:==)?\s*)(.*)$/);
+    if (!m) { lines.push(l); continue; }
+    const names = [...m[2].matchAll(/"([^"]+)"/g)].map(x => x[1]), ok = names.filter(n => known.has(n));
+    if (!ok.length) return null;
+    lines.push(m[1] + ok.map(x => `"${x}"`).join(" "));
+  }
+  return lines.map(l => l.replace("FilterBlade: Conditional Entry", "PoE2MetaRadar: Unstoppable rule"));
+}
+const LF_SW = 'Class == "Two Hand Swords" "One Hand Swords"';
+const LF_SWORD_LEVEL = ["# PoE2MetaRadar: swords with physical damage mods (leveling)", "Show", "SetBorderColor 220 50 150 255", "SetTextColor 255 255 255 255", "SetFontSize 45",
+  "Identified True", "Corrupted False", "Rarity Magic Rare", 'HasExplicitMod >=1 "Merciless" "Tyrannical" "Cruel" "of Unmaking" "of Ruin"', "PlayEffect Red", "MinimapIcon 0 Red Star",
+  "SetBackgroundColor 98 16 117 163", "PlayAlertSound 12 140", LF_SW];
+const LF_SWORD_END = ["# PoE2MetaRadar: endgame rare swords, high unidentified tier", "Show", "SetBackgroundColor 255 190 0 156", "SetBorderColor 255 0 0 255", "SetFontSize 45",
+  "SetTextColor 255 255 255 255", "MinimapIcon 0 Red Star", "PlayEffect Red", "PlayAlertSound 12 140", "Rarity Rare", "Corrupted False", "ItemLevel >= 82", "UnidentifiedItemTier >= 4", LF_SW];
+// Какой фильтр Unstoppable брать: «авто» — стартовый при строгости до 3-STRICT, эндгейм при более строгой
+const lfUnKind = (c, strict) => c.unstoppable === "start" || c.unstoppable === "end" ? c.unstoppable : c.unstoppable === "off" ? null : (NS_STRICT.indexOf(strict) <= 3 ? "start" : "end");
+// Вставки в разобранный NeverSink: Map(блок → строки, которые идут сразу после него)
+async function lfPresets(parsed, known, strict) {
+  const c = S.cfg.lootfilter, ins = new Map(), info = { un: null, unRules: 0, unMiss: 0, swords: false };
+  const add = (b, lines) => { if (!b) return false; if (!ins.has(b)) ins.set(b, []); ins.get(b).push("", ...lines); return true; };
+  const byTag = t => parsed.blocks.find(b => b.type && `$type->${b.type} $tier->${b.tier}` === t);
+  // waypoint до первого блока лежит в «шапке» — такие правила идут перед первым блоком NeverSink
+  const byWp = w => parsed.head.some(l => l.trim() === w) ? "head" : parsed.blocks.find(b => b.lines.some(l => l.trim() === w));
+  const kind = lfUnKind(c, strict);
+  if (kind) {
+    const t = await lfGetUnstoppable(kind);
+    if (t) { info.un = kind;
+      for (const r of lfUnCustoms(t)) { const lines = lfUnKeep(r, known); if (!lines) continue;
+        const at = r.anchor?.tag ? byTag(r.anchor.tag) : r.anchor?.wp ? byWp(r.anchor.wp) : null;
+        if (add(at, lines)) info.unRules++; else info.unMiss++; } }
+  }
+  if (c.swords) {
+    const dec = byTag("$type->endgame->normalcraft->decorator $tier->normaldecoratorremover");
+    const i4 = parsed.blocks.findIndex(b => b.type === "ut->rare" && b.tier === "gear4a");
+    info.swords = add(dec, LF_SWORD_LEVEL) & add(i4 > 0 ? parsed.blocks[i4 - 1] : null, LF_SWORD_END) ? true : false;
+  }
+  return { ins, info };
+}
 const NS_STRICT = ["0-SOFT", "1-REGULAR", "2-SEMI-STRICT", "3-STRICT", "4-VERY-STRICT", "5-UBER-STRICT", "6-UBER-PLUS-STRICT"];
 const NS_STRICT_RU = { "0-SOFT": "0 — мягкий", "1-REGULAR": "1 — обычный", "2-SEMI-STRICT": "2 — полустрогий", "3-STRICT": "3 — строгий",
   "4-VERY-STRICT": "4 — очень строгий", "5-UBER-STRICT": "5 — убер", "6-UBER-PLUS-STRICT": "6 — убер+" };
@@ -3800,6 +3876,7 @@ async function lfBuild() {
   const { moves, assign } = lfRetier(parsed, P);
   const mk = lfMarketBases(known), bi = lfBuildItems(known);
   const radar = lfRadarBlocks(mk, bi);
+  const pre = await lfPresets(parsed, known, ns.strict);
   const stamp = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
   const hdr = [
     "#===============================================================================================================",
@@ -3808,12 +3885,14 @@ async function lfBuild() {
     `# Thresholds (divine): S>=${c.thresholds.s} A>=${c.thresholds.a} B>=${c.thresholds.b} C>=${c.thresholds.c} D>=${c.thresholds.d} | retiered bases: ${moves.length}`,
     "# Based on NeverSink's Indepth Loot Filter for PoE 2 (MIT License, Copyright (c) 2026 NeverSink):",
     "#   https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2 - all credit for the base filter goes to NeverSink.",
+    ...(pre.info.un ? [`# Unstoppable rules (${pre.info.un === "start" ? "UnstoppableStart" : "UnstoppableEndgame"}.filter, https://unstoppablepoe.com/tools/): ${pre.info.unRules} inserted at their original places`] : []),
+    ...(pre.info.swords ? ["# Sword rules (Duelist): leveling phys-mod swords, endgame rare swords with unidentified tier 4+"] : []),
     "# Do not edit by hand: the radar rewrites this file. Change settings in the radar's Loot filter tab.",
     "#===============================================================================================================", ""];
-  const body = parsed.blocks.flatMap(b => lfRenderBlock(b));
+  const body = [...(pre.ins.has("head") ? [...pre.ins.get("head"), ""] : []), ...parsed.blocks.flatMap(b => [...lfRenderBlock(b), ...(pre.ins.has(b) ? [...pre.ins.get(b), ""] : [])])];
   const text = [...hdr, ...(radar.length ? ["# ---- PoE 2 Meta Radar highlight blocks ----", ...radar] : []), ...parsed.head, ...body].join("\n");
-  const sig = md5(JSON.stringify([ns.version, ns.strict, radar]));
-  return { text, moves, assign, mk, bi, ns, sig, stamp };
+  const sig = md5(JSON.stringify([ns.version, ns.strict, radar, [...pre.ins.values()]]));
+  return { text, moves, assign, mk, bi, ns, sig, stamp, pre: pre.info };
 }
 async function lfGameDir() {
   const c = S.cfg.lootfilter;
@@ -3856,7 +3935,7 @@ async function lfRun(manual) {
     if (!need) return `без изменений (сдвигов с прошлой записи: ${changed})`;
     const w = await lfWrite(r.text);
     S.loot.last = { ts: now(), league: S.leagueId, sig: r.sig, assign: r.assign, path: w.path, game: w.game, why: w.why || "", ns: r.ns.version, strict: r.ns.strict,
-      moves: r.moves.slice(0, 400), mk: r.mk, bi: r.bi, changed: Number.isFinite(changed) ? changed : null };
+      moves: r.moves.slice(0, 400), mk: r.mk, bi: r.bi, pre: r.pre, changed: Number.isFinite(changed) ? changed : null };
     await writeJson("lootfilter.json", S.loot);
     const msg = `Лутфильтр обновлён (${r.moves.length} баз в других тирах${Number.isFinite(changed) ? `, изменилось с прошлого раза: ${changed}` : ""}). ` +
       (w.game ? "В игре: Options → Game → Loot Filter → Reload." : `Файл: ${w.path} — скопируйте в папку фильтров игры.`);
@@ -7177,7 +7256,7 @@ function campMiniBlock() {
 function lfReadForm() {
   if (!$("#lf-on")) return false;
     const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
-    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "" });
+    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "", unstoppable: $("#lf-un")?.value || c.unstoppable || "auto", swords: $("#lf-sw") ? !!$("#lf-sw").checked : !!c.swords });
     Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
       minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
       name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
@@ -7350,6 +7429,9 @@ const VIEWS = {
       <p class="muted sm">NeverSink на строгих уровнях прячет белые базы. Эти базы радар покажет всегда — при любой строгости.</p>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-cmk" style="width:auto" ${c.craftFromMarket !== false ? "checked" : ""}> брать дорогие базы с «Рынка» автоматически</label>
         <label class="sm muted" style="display:flex;flex-direction:column;gap:2px;width:auto">уровень предмета от<input id="lf-cilvl" type="number" min="1" max="100" value="${esc(c.craftIlvl ?? 81)}" style="width:80px"></label></div>
+      <div class="row" style="align-items:center"><label for="lf-un" style="margin:0">Правила Unstoppable</label><select id="lf-un" style="width:auto">${[["auto","авто: стартовый до 3-STRICT, эндгейм строже"],["start","UnstoppableStart"],["end","UnstoppableEndgame"],["off","не добавлять"]].map(([v, t]) => `<option value="${v}" ${(c.unstoppable || "auto") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <span class="sm muted">его правки FilterBlade встают в те же места NeverSink, что у него: золото, моды на прокачке, базы под крафт, кольца «Runic»/«Calculating»; скрытие уников, камней и Jeweller's не берётся${S.loot.last?.pre?.un ? ` · в последней сборке: ${S.loot.last.pre.unRules} правил` : ""}</span></div>
+      <div class="row"><label style="margin:0"><input type="checkbox" id="lf-sw" style="width:auto" ${c.swords ? "checked" : ""}> мечи (Дуэлист): на прокачке мечи с модами физ. урона, в эндгейме редкие мечи 82+ с тиром модов 4–5 — красная звезда и звук</label></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-hit" style="width:auto" ${c.hiTier !== false ? "checked" : ""}> все хай-тир базы: по 2 последние базы каждого типа защиты (броня, уклонение, ЭЩ, гибриды, рунные), оружия и флаконов; кольца, амулеты, пояса — все</label></div>
       <div class="row" style="align-items:center"><label style="margin:0"><input type="checkbox" id="lf-fc" style="width:auto" ${c.flaskCharm !== false ? "checked" : ""}> флаконы и обереги: лучшая база флакона жизни и маны (${esc(((S.baseCat.cls || {})["flask.life"]?.top || [])[0] || "—")}, ${esc(((S.baseCat.cls || {})["flask.mana"]?.top || [])[0] || "—")}) и все виды оберегов (${((S.baseCat.cls || {}).charm?.top || []).length}), белые и синие от уровня предмета</label>
         <input id="lf-fci" type="number" min="1" max="100" value="${esc(c.flaskIlvl ?? c.craftIlvl ?? 81)}" style="width:70px"><span class="sm muted">зелёная рамка; уровень предмета ограничивает, какие тиры свойств могут быть на флаконе или обереге</span></div>
