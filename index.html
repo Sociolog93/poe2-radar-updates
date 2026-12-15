@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.57.0";
+const APP_VERSION = "2.57.1";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -189,7 +189,7 @@ const DEFAULT_CONFIG = {
     bilibili: ["流放之路2 1.0", "流放之路2 新职业", "流放之路2 升华", "流放之路2 爆料", "流放之路2 解包", "POE2 1.0 前瞻"] },
   gamelog: { path: "", enabled: true, historyMB: 60 },
   lootfilter: { enabled: false, auto: true, everyMin: 60, minMoves: 3, strictness: "2-SEMI-STRICT", thresholds: { s: 5, a: 1, b: 0.25, c: 0.05, d: 0.01 },
-    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", swords: false },
+    uniqueMinListings: 5, market: true, marketMinShare: 0.2, builds: [], guides: [], name: "PoE2MetaRadar", dir: "", unstoppable: "auto", fubgun: "auto", swords: false },
   signals: { spikeMinDiv: 1, priceSpikePct24h: 40, priceMinListings: 10, priceMinValue: 0.05, trendingMinVideos: 3,
     trendingGrowth: 2.0, hotViewsPerHour: 2000, newArchetypeHours: 48 },
   dictionary: { skills: {}, ascendancies: {}, classes: {} },
@@ -3603,7 +3603,7 @@ function lfUnCustoms(text) {
   return out;
 }
 // Что из правил Unstoppable не берём: скрытие уников по базам (у NeverSink они по ценам), камней, Jeweller's/Chance/Artificer's и осколков
-function lfUnKeep(b, known) {
+function lfUnKeep(b, known, who) {
   const act = (b.lines.find(l => /^(Show|Hide)\b/.test(l)) || "").split(/\s/)[0], body = b.lines.join("\n");
   if (act === "Hide" && (/Rarity\s+Unique/.test(body) || /"Skill Gems"|"Support Gems"/.test(body) || UN_SKIP_HIDE.test(body))) return null;
   // базы, которых нет в NeverSink, убираем (игра не загрузит фильтр с несуществующей базой)
@@ -3615,8 +3615,10 @@ function lfUnKeep(b, known) {
     if (!ok.length) return null;
     lines.push(m[1] + ok.map(x => `"${x}"`).join(" "));
   }
-  return lines.map(l => l.replace("FilterBlade: Conditional Entry", "PoE2MetaRadar: Unstoppable rule"));
+  return lines.map(l => l.replace("FilterBlade: Conditional Entry", "PoE2MetaRadar: " + (who || "Unstoppable") + " rule"));
 }
+// коды фильтров Fubgun на pathofexile.com (так же называются файлы в OnlineFilters)
+const LF_FUBGUN = { start: "rXevKLIX", end: "vpoRlpHJ" };
 const LF_SW = 'Class == "Two Hand Swords" "One Hand Swords"';
 const LF_SWORD_LEVEL = ["# PoE2MetaRadar: swords with physical damage mods (leveling)", "Show", "SetBorderColor 220 50 150 255", "SetTextColor 255 255 255 255", "SetFontSize 45",
   "Identified True", "Corrupted False", "Rarity Magic Rare", 'HasExplicitMod >=1 "Merciless" "Tyrannical" "Cruel" "of Unmaking" "of Ruin"', "PlayEffect Red", "MinimapIcon 0 Red Star",
@@ -3627,7 +3629,7 @@ const LF_SWORD_END = ["# PoE2MetaRadar: endgame rare swords, high unidentified t
 const lfUnKind = (c, strict) => c.unstoppable === "start" || c.unstoppable === "end" ? c.unstoppable : c.unstoppable === "off" ? null : (NS_STRICT.indexOf(strict) <= 3 ? "start" : "end");
 // Вставки в разобранный NeverSink: Map(блок → строки, которые идут сразу после него)
 async function lfPresets(parsed, known, strict) {
-  const c = S.cfg.lootfilter, ins = new Map(), info = { un: null, unRules: 0, unMiss: 0, swords: false };
+  const c = S.cfg.lootfilter, ins = new Map(), info = { un: null, unRules: 0, unMiss: 0, swords: false, fub: null, fubRules: 0 };
   const add = (b, lines) => { if (!b) return false; if (!ins.has(b)) ins.set(b, []); ins.get(b).push("", ...lines); return true; };
   const byTag = t => parsed.blocks.find(b => b.type && `$type->${b.type} $tier->${b.tier}` === t);
   // waypoint до первого блока лежит в «шапке» — такие правила идут перед первым блоком NeverSink
@@ -3637,8 +3639,19 @@ async function lfPresets(parsed, known, strict) {
     const t = await lfGetUnstoppable(kind);
     if (t) { info.un = kind;
       for (const r of lfUnCustoms(t)) { const lines = lfUnKeep(r, known); if (!lines) continue;
-        const at = r.anchor?.tag ? byTag(r.anchor.tag) : r.anchor?.wp ? byWp(r.anchor.wp) : null;
+        const at = r.anchor?.tag ? byTag(r.anchor.tag) : r.anchor?.wp ? byWp(r.anchor.wp) : "head";
         if (add(at, lines)) info.unRules++; else info.unMiss++; } }
+  }
+  // Fubgun: его фильтры (Early Mapping / Endgame Mapping) игра скачивает в OnlineFilters, если на них подписаться на pathofexile.com
+  if (c.fubgun !== "off") {
+    const fk = c.fubgun === "start" || c.fubgun === "end" ? c.fubgun : (NS_STRICT.indexOf(strict) <= 3 ? "start" : "end");
+    const gd = await lfGameDir().catch(() => null);
+    let t = null; if (gd) { try { t = await S.desktop.fs.readFile(`${gd}/OnlineFilters/${LF_FUBGUN[fk]}`, "utf8"); } catch (e) {} }
+    if (t && /FilterBlade: Conditional Entry/.test(t)) { info.fub = fk;
+      for (const r of lfUnCustoms(t)) { const lines = lfUnKeep(r, known, "Fubgun"); if (!lines) continue;
+        const at = r.anchor?.tag ? byTag(r.anchor.tag) : r.anchor?.wp ? byWp(r.anchor.wp) : "head";
+        if (add(at, lines)) info.fubRules++; } }
+    else info.fubMissing = LF_FUBGUN[fk];
   }
   if (c.swords) {
     const dec = byTag("$type->endgame->normalcraft->decorator $tier->normaldecoratorremover");
@@ -3886,6 +3899,7 @@ async function lfBuild() {
     "# Based on NeverSink's Indepth Loot Filter for PoE 2 (MIT License, Copyright (c) 2026 NeverSink):",
     "#   https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2 - all credit for the base filter goes to NeverSink.",
     ...(pre.info.un ? [`# Unstoppable rules (${pre.info.un === "start" ? "UnstoppableStart" : "UnstoppableEndgame"}.filter, https://unstoppablepoe.com/tools/): ${pre.info.unRules} inserted at their original places`] : []),
+    ...(pre.info.fub ? [`# Fubgun rules (${pre.info.fub === "start" ? "Early Mapping" : "Endgame Mapping"}, followed filter from OnlineFilters): ${pre.info.fubRules} inserted`] : []),
     ...(pre.info.swords ? ["# Sword rules (Duelist): leveling phys-mod swords, endgame rare swords with unidentified tier 4+"] : []),
     "# Do not edit by hand: the radar rewrites this file. Change settings in the radar's Loot filter tab.",
     "#===============================================================================================================", ""];
@@ -7256,7 +7270,7 @@ function campMiniBlock() {
 function lfReadForm() {
   if (!$("#lf-on")) return false;
     const c = S.cfg.lootfilter, num0 = (id, d) => { const v = parseFloat($(id)?.value); return Number.isFinite(v) && v >= 0 ? v : d; };
-    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "", unstoppable: $("#lf-un")?.value || c.unstoppable || "auto", swords: $("#lf-sw") ? !!$("#lf-sw").checked : !!c.swords });
+    Object.assign(c, { flaskCharm: !!$("#lf-fc")?.checked, flaskIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-fci", c.flaskIlvl ?? c.craftIlvl ?? 81)))), hiTier79: !!$("#lf-h79")?.checked, hiTier79Ilvl: Math.min(100, Math.max(1, Math.round(num0("#lf-h79i", c.hiTier79Ilvl ?? 79)))), hiTier: !!$("#lf-hit")?.checked, craftFromMarket: !!$("#lf-cmk")?.checked, craftIlvl: Math.min(100, Math.max(1, Math.round(num0("#lf-cilvl", c.craftIlvl ?? 81)))), craftBases: $("#lf-craft")?.value ?? c.craftBases ?? "", unstoppable: $("#lf-un")?.value || c.unstoppable || "auto", fubgun: $("#lf-fub")?.value || c.fubgun || "auto", swords: $("#lf-sw") ? !!$("#lf-sw").checked : !!c.swords });
     Object.assign(c, { enabled: !!$("#lf-on")?.checked, auto: !!$("#lf-auto")?.checked, market: !!$("#lf-mk")?.checked, strictness: $("#lf-strict")?.value || c.strictness,
       minMoves: Math.max(1, Math.round(num0("#lf-min", c.minMoves))), uniqueMinListings: Math.round(num0("#lf-uml", c.uniqueMinListings)), everyMin: Math.max(10, Math.round(num0("#lf-every", c.everyMin))),
       name: ($("#lf-name")?.value || "").trim().replace(/[^\w\- ]/g, "") || "PoE2MetaRadar", dir: ($("#lf-dir")?.value || "").trim(),
@@ -7431,6 +7445,8 @@ const VIEWS = {
         <label class="sm muted" style="display:flex;flex-direction:column;gap:2px;width:auto">уровень предмета от<input id="lf-cilvl" type="number" min="1" max="100" value="${esc(c.craftIlvl ?? 81)}" style="width:80px"></label></div>
       <div class="row" style="align-items:center"><label for="lf-un" style="margin:0">Правила Unstoppable</label><select id="lf-un" style="width:auto">${[["auto","авто: стартовый до 3-STRICT, эндгейм строже"],["start","UnstoppableStart"],["end","UnstoppableEndgame"],["off","не добавлять"]].map(([v, t]) => `<option value="${v}" ${(c.unstoppable || "auto") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         <span class="sm muted">его правки FilterBlade встают в те же места NeverSink, что у него: золото, моды на прокачке, базы под крафт, кольца «Runic»/«Calculating»; скрытие уников, камней и Jeweller's не берётся${S.loot.last?.pre?.un ? ` · в последней сборке: ${S.loot.last.pre.unRules} правил` : ""}</span></div>
+      <div class="row" style="align-items:center"><label for="lf-fub" style="margin:0">Правила Fubgun</label><select id="lf-fub" style="width:auto">${[["auto","авто: Early Mapping до 3-STRICT, Endgame Mapping строже"],["start","Early Mapping"],["end","Endgame Mapping"],["off","не добавлять"]].map(([v, t]) => `<option value="${v}" ${(c.fubgun || "auto") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <span class="sm muted">берутся из папки игры OnlineFilters — подпишитесь на <a href="https://www.pathofexile.com/item-filter/rXevKLIX" target="_blank">Early Mapping</a> и <a href="https://www.pathofexile.com/item-filter/vpoRlpHJ" target="_blank">Endgame Mapping</a> и зайдите в игру; его белые базы под крафт (ботинки, броня, оружие)${S.loot.last?.pre?.fub ? ` · в последней сборке: ${S.loot.last.pre.fubRules} правил` : S.loot.last?.pre?.fubMissing ? ` · <b>файл ${esc(S.loot.last.pre.fubMissing)} не найден</b>` : ""}</span></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-sw" style="width:auto" ${c.swords ? "checked" : ""}> мечи (Дуэлист): на прокачке мечи с модами физ. урона, в эндгейме редкие мечи 82+ с тиром модов 4–5 — красная звезда и звук</label></div>
       <div class="row"><label style="margin:0"><input type="checkbox" id="lf-hit" style="width:auto" ${c.hiTier !== false ? "checked" : ""}> все хай-тир базы: по 2 последние базы каждого типа защиты (броня, уклонение, ЭЩ, гибриды, рунные), оружия и флаконов; кольца, амулеты, пояса — все</label></div>
       <div class="row" style="align-items:center"><label style="margin:0"><input type="checkbox" id="lf-fc" style="width:auto" ${c.flaskCharm !== false ? "checked" : ""}> флаконы и обереги: лучшая база флакона жизни и маны (${esc(((S.baseCat.cls || {})["flask.life"]?.top || [])[0] || "—")}, ${esc(((S.baseCat.cls || {})["flask.mana"]?.top || [])[0] || "—")}) и все виды оберегов (${((S.baseCat.cls || {}).charm?.top || []).length}), белые и синие от уровня предмета</label>
