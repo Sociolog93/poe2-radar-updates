@@ -135,7 +135,7 @@ const pct = p => p == null ? "—" : `<span class="${p >= 0 ? "up" : "down"}">${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Версия программы: увеличивается при каждом обновлении (по ней автономная версия понимает, что вышло новое)
-const APP_VERSION = "2.58.0";
+const APP_VERSION = "2.59.0";
 
 // ---------------- настройки по умолчанию ----------------
 // Русскоязычные запросы YouTube: через «|» (ИЛИ) — одна строка = один запрос квоты
@@ -3281,8 +3281,41 @@ function metaCraftHtml(limit = 8) {
     ${x.vids.length >= 2 ? comboBtn("craft", "Метовый крафт: " + x.name, x.vids.map(v => v.id)) : ""}</div>`).join("")}</div>`;
 }
 // ---------- Перековка уников: тот же уник на обычной базе и на Runeforged/Runemastered (Наковальня веризия) ----------
-// Перекованные уники стоят заметно дороже: можно купить или найти обычный, перековать веризием и продать.
-// Стоимость самой перековки радар не знает (рецепты и цена в веризии различаются) — показываем цену веризия для ориентира.
+// Рецепты и их стоимость (веризий + гребень) — poe2db, страница Runeforging; цены материалов — poe.ninja, категория Verisium.
+const RF = { d: null };
+const rfText = h => String(h).replace(/<[^>]+>/g, "").replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
+// [что получится, уник, исходная база, [[материал, сколько], …]]
+function rfParse(html) {
+  const i = html.indexOf('id="UniqueRuneforging"'); if (i < 0) return [];
+  const j = html.indexOf('id="VerisiumRuneforging"', i), seg = html.slice(i, j > 0 ? j : undefined), out = [];
+  for (const m of seg.matchAll(/<div style="color:grey"><div>([\s\S]*?)<\/div><div>Cost: ([\s\S]*?)<\/div><\/div>/g)) {
+    const c = m[2], u = c.match(/<a class="UniqueItems[^>]*>([\s\S]*?)<\/a>/), b = c.match(/<a class="whiteitem[^>]*>([\s\S]*?)<\/a>/);
+    const mats = [...c.matchAll(/<a class="item_currency[^>]*>([\s\S]*?)<\/a>\s*<span class="itemQuantity">(\d+)<\/span>/g)].map(x => [rfText(x[1]), +x[2]]);
+    if (u && b && mats.length) out.push([rfText(m[1]), rfText(u[1]), rfText(b[1]), mats]);
+  }
+  return out;
+}
+async function rfLoad() { if (!RF.d) RF.d = await readJson("runeforge.json", null) || { ts: 0, r: [] }; return RF.d; }
+async function collectRuneforge() {
+  await rfLoad(); if (RF.d.r.length && now() - RF.d.ts < 24 * 3600) return `рецептов: ${RF.d.r.length}`;
+  const r = rfParse(await http("https://poe2db.tw/us/Runeforging", { text: true, ua: BROWSER_UA, headers: { Accept: "text/html" }, minGap: 3 }));
+  if (r.length < 50) throw new Error(`poe2db: рецептов перековки разобрано ${r.length} — страница изменилась, оставляю прежние`);
+  RF.d = { ts: now(), r }; await writeJson("runeforge.json", RF.d); return `рецептов: ${r.length}`;
+}
+// стоимость пути «обычный уник → нужная база» в div; Runemastered у части уников делают из Runeforged — тогда складываем оба шага
+function rfCost(uniq, out, mp, seen = []) {
+  let best = null;
+  for (const [o, u, b, mats] of RF.d?.r || []) {
+    if (u !== uniq || o !== out || b === out || seen.includes(b)) continue;
+    let c = 0; for (const [n, q] of mats) { if (mp[n] == null) { c = null; break; } c += mp[n] * q; }
+    if (c == null) continue;
+    let steps = [mats]; if (RF_RX.test(b)) { const p = rfCost(uniq, b, mp, [...seen, out]); if (!p) continue; c += p.div; steps = [...p.steps, mats]; }
+    if (!best || c < best.div) best = { div: c, steps };
+  }
+  return best;
+}
+// во сколько раз изменилась цена за ~3 дня (по истории радара); null — истории мало
+function rfTrend(p) { const h = p.hist || [], t = now() - 3 * 86400, a = h.filter(x => x[0] <= t).pop() || (h[0] && now() - h[0][0] > 86400 ? h[0] : null); return a && a[1] > 0 ? p.value / a[1] : null; }
 const RF_RX = /^(Runeforged|Runemastered)\s+(.+)$/;
 function runeforgeRows() {
   const c = { minGainDiv: 1, minRatio: 2, minPlainLots: 10, minRuneLots: 5, ...(S.cfg.runeforge || {}) }, by = new Map();
@@ -3293,41 +3326,40 @@ function runeforgeRows() {
     (m ? g.rune : g.plain).push({ ...p, div, kindRf: m ? m[1] : null, plainBase: m ? m[2] : p.base });
     by.set(p.name, g);
   }
-  const out = [];
+  const out = [], mp = Object.fromEntries(priceRows().filter(p => p.cat === "Verisium").map(p => [p.name, toDivine(p.value, p.unit)]));
   for (const [name, g] of by) {
     const plain = g.plain.filter(x => (x.listings || 0) >= c.minPlainLots).sort((a, b) => a.div - b.div)[0];
     if (!plain) continue;
     for (const r of g.rune) {
       if ((r.listings || 0) < c.minRuneLots) continue;
-      const gain = r.div - plain.div, ratio = plain.div > 0 ? r.div / plain.div : 99;
-      out.push({ name, plain, rune: r, gain, ratio, good: gain >= c.minGainDiv && ratio >= c.minRatio });
+      const cost = rfCost(name, r.base, mp), gain = r.div - plain.div - (cost?.div || 0), ratio = plain.div > 0 ? r.div / plain.div : 99, trend = rfTrend(r);
+      const vars = (RF.d?.r || []).filter(x => x[1] === name && x[0] === r.base).length;
+      out.push({ name, plain, rune: r, cost, gain, ratio, trend, vars, thin: (r.listings || 0) < 15, good: !!cost && gain >= c.minGainDiv && ratio >= c.minRatio });
     }
   }
   return out.sort((a, b) => b.gain - a.gain);
 }
-function verisiumPrices() {
-  const out = [];
-  for (const p of priceRows()) if (/^(Exceptional |Liquid )?Verisium$/.test(p.name || "")) out.push(`${esc(ruName(p.name) || p.name)} ≈ ${+(+toDivine(p.value, p.unit) * 100).toPrecision(3)} div за 100`);
-  return out;
-}
 function runeforgeHtml(limit = 12) {
+  if (!RF.d) rfLoad().then(d => { if (d.r.length) render(); });
   const rows = runeforgeRows(), good = rows.filter(r => r.good), show = (RXB.rfAll ? rows : good).slice(0, RXB.rfAll ? 80 : limit);
   const f = x => x.toFixed(x < 1 ? 2 : 1), lots = n => `<span class="muted sm">(${n} лот.)</span>`;
-  const vp = verisiumPrices();
+  const mats = r => r.cost ? r.cost.steps.map(st => st.map(([n, q]) => `${q}× ${esc(ruName(n) || n)}`).join(" + ")).join(" → ") : "рецепт не найден";
+  const tr = r => r.trend == null ? '<span class="muted">—</span>' : `<span class="${r.trend < 0.8 ? "down" : r.trend > 1.25 ? "up" : "muted"}">${r.trend >= 1 ? "+" : ""}${Math.round((r.trend - 1) * 100)}%</span>`;
   return `<div class="card" style="margin-bottom:12px"><h3>⚒️ Перековка уников</h3>
-    <p class="muted sm">Тот же уникальный предмет на обычной базе и на базе Runeforged/Runemastered (Наковальня веризия, рецепт для уников открывается в 3-м акте квеста Farrow). Разница — сколько можно заработать, если купить или найти обычный, перековать и продать.
-    <b>Стоимость перековки не учтена</b>: сколько веризия нужно на конкретный уник, радар не знает.${vp.length ? " Цены веризия: " + vp.join(" · ") + "." : ""} Цены poe.ninja, без осквернённых; мало лотов — цена может быть случайной.</p>
-    ${show.length ? `<div class="scroll"><table class="pt"><tr><th></th><th>Уник</th><th class="n">Обычный, div</th><th class="n">Перекованный, div</th><th class="n">Разница</th><th class="n">×</th></tr>
-      ${show.map(r => `<tr><td class="icell">${(r.rune.icon || r.plain.icon) ? iconImg(r.rune.icon || r.plain.icon, 30) : ""}</td><td><b>${esc(r.name)}</b><div class="muted sm">${esc(r.plain.base || "")} → ${esc(r.rune.base)}</div></td>
-        <td class="n">${f(r.plain.div)} ${lots(r.plain.listings || 0)}</td><td class="n">${f(r.rune.div)} ${lots(r.rune.listings || 0)}</td><td class="n"><b class="${r.gain >= 0 ? "up" : "down"}">${r.gain >= 0 ? "+" : ""}${f(r.gain)}</b></td><td class="n">${r.ratio >= 99 ? "—" : r.ratio.toFixed(1)}</td></tr>`).join("")}</table></div>`
-      : `<p class="muted">${rows.length ? "Сейчас нет пар с выгодой от " + (S.cfg.runeforge?.minGainDiv ?? 1) + " div." : "В ценах poe.ninja пока нет пар «обычный уник — перекованный»."}</p>`}
-    <p class="sm" style="margin:6px 0 0">${good.length} выгодных из ${rows.length} пар · <a href="#" data-act="rf-all">${RXB.rfAll ? "только выгодные" : "показать все пары"}</a></p></div>`;
+    <p class="muted sm">Купить или найти обычный уник, перековать на Наковальне веризия (рецепт для уников открывается в 3-м акте) и продать. Чистая разница = цена перекованного − обычного − материалы. Рецепты — poe2db, цены — poe.ninja.
+    <b>Это цены выставления, а не продаж</b>: чем меньше лотов и чем сильнее падает цена, тем выше риск не продать. 🔸 — меньше 15 лотов.</p>
+    ${show.length ? `<div class="scroll"><table class="pt"><tr><th></th><th>Уник</th><th class="n">Обычный, div</th><th class="n">Материалы, div</th><th class="n">Перекованный, div</th><th class="n">Чистыми</th><th class="n">Цена за 3 дня</th></tr>
+      ${show.map(r => `<tr><td class="icell">${(r.rune.icon || r.plain.icon) ? iconImg(r.rune.icon || r.plain.icon, 30) : ""}</td><td><b>${esc(r.name)}</b><div class="muted sm">${esc(r.plain.base || "")} → ${esc(r.rune.base)}${r.vars > 1 ? ` · вариантов бонуса: ${r.vars}, цена зависит от варианта` : ""}</div><div class="muted sm">${mats(r)}</div></td>
+        <td class="n">${f(r.plain.div)} ${lots(r.plain.listings || 0)}</td><td class="n">${r.cost ? f(r.cost.div) : "—"}</td><td class="n">${r.thin ? "🔸 " : ""}${f(r.rune.div)} ${lots(r.rune.listings || 0)}</td><td class="n"><b class="${r.gain >= 0 ? "up" : "down"}">${r.gain >= 0 ? "+" : ""}${f(r.gain)}</b></td><td class="n">${tr(r)}</td></tr>`).join("")}</table></div>`
+      : `<p class="muted">${!RF.d?.r?.length ? "Рецепты перековки ещё не загружены — появятся после ближайшего сбора." : rows.length ? "Сейчас нет пар с выгодой от " + (S.cfg.runeforge?.minGainDiv ?? 1) + " div." : "В ценах poe.ninja пока нет пар «обычный уник — перекованный»."}</p>`}
+    <p class="sm" style="margin:6px 0 0">${good.length} выгодных из ${rows.length} пар · <a href="#" data-act="rf-all">${RXB.rfAll ? "только выгодные" : "показать все пары"}</a> · 🔸 меньше 15 лотов · цены — выставления, не продажи: перед перековкой проверьте на торговом сайте</p></div>`;
 }
 async function runeforgeSignals() {
-  const fresh = [];
-  for (const r of runeforgeRows().filter(x => x.good).slice(0, 5)) {
-    const m = `Перековка: ${r.name} — обычный ${r.plain.div.toFixed(2)} div (${r.plain.listings} лот.), ${r.rune.kindRf} ${r.rune.div.toFixed(2)} div (${r.rune.listings} лот.): +${r.gain.toFixed(2)} div, ×${r.ratio >= 99 ? "много" : r.ratio.toFixed(1)}. Стоимость перековки веризием не учтена.`;
-    if (addAlert("runeforge", r.name + "|" + r.rune.kindRf, m, 24 * 2, { ref: r.rune.id, icon: r.rune.icon || r.plain.icon || null })) fresh.push(m);
+  await rfLoad(); const fresh = [];
+  // в сигналы — только то, что реально продать: от 15 лотов и без обвала цены; одна пара не чаще раза в неделю
+  for (const r of runeforgeRows().filter(x => x.good && !x.thin && (x.trend == null || x.trend >= 0.7)).slice(0, 3)) {
+    const m = `Перековка: ${r.name} — обычный ${r.plain.div.toFixed(2)} div + материалы ${r.cost.div.toFixed(2)} div → ${r.rune.kindRf} ${r.rune.div.toFixed(2)} div (${r.rune.listings} лот.): чистыми около +${r.gain.toFixed(2)} div.${r.trend != null ? ` Цена за 3 дня: ${r.trend >= 1 ? "+" : ""}${Math.round((r.trend - 1) * 100)}%.` : ""} Это цена выставления, не продажи.`;
+    if (addAlert("runeforge", r.name + "|" + r.rune.kindRf, m, 24 * 7, { ref: r.rune.id, icon: r.rune.icon || r.plain.icon || null })) fresh.push(m);
   }
   for (const m of fresh) await notify(m);
   return fresh.length;
@@ -3685,6 +3717,10 @@ function lfUnKeep(b, known, who, top) {
 }
 // коды фильтров Fubgun на pathofexile.com (так же называются файлы в OnlineFilters)
 const LF_FUBGUN = { start: "rXevKLIX", end: "vpoRlpHJ" };
+// Амулеты с +3 к уровню камней (ближний бой, чары, приспешники; снаряды показывает сам NeverSink). Названия модов — poe2db, Amulets
+const LF_SHOW_AMULET_LVL = ["# PoE2MetaRadar: identified amulets with +3 to gem levels", "Show", "Identified True", "Corrupted False", "Rarity Magic Rare", 'Class == "Amulets"',
+  'HasExplicitMod >=1 "of Battle" "of the Sorcerer" "of the Overseer"', "SetFontSize 42", "SetTextColor 0 240 190 255", "SetBorderColor 0 240 190 255", "SetBackgroundColor 47 0 74 255",
+  "PlayAlertSound 3 300", "PlayEffect Blue", "MinimapIcon 0 Blue Diamond"];
 const LF_HIDE_MAGIC_ID = ["# PoE2MetaRadar: hide identified magic gear in maps (good mods are shown by rules above)", "Hide", "Rarity Magic", "Identified True", "Corrupted False", "AreaLevel >= 65",
   'Class == "Amulets" "Belts" "Body Armours" "Boots" "Bows" "Bucklers" "Crest Shields" "Crossbows" "Daggers" "Foci" "Gloves" "Helmets" "One Hand Maces" "One Hand Swords" "Quarterstaves" "Quivers" "Rings" "Sceptres" "Spears" "Staves" "Talismans" "Targes" "Tower Shields" "Traps" "Two Hand Maces" "Two Hand Swords" "Wands"',
   "SetFontSize 18", "SetBorderColor 0 0 0 0", "SetBackgroundColor 20 20 0 0"];
@@ -3733,9 +3769,11 @@ async function lfPresets(parsed, known, strict) {
     const i4 = parsed.blocks.findIndex(b => b.type === "ut->rare" && b.tier === "gear4a");
     info.swords = add(dec, LF_SWORD_LEVEL) & add(i4 > 0 ? parsed.blocks[i4 - 1] : null, LF_SWORD_END) ? true : false;
   }
-  // В картах опознанные синие вещи без нужных модов скрываем: правила по модам (Unstoppable, мечи) стоят выше и успевают их показать,
-  // а правила NeverSink, Fubgun и радара «синяя вещь хорошей базы» ниже уже не срабатывают. Белые базы под крафт не трогаем.
-  if (c.hideMagicId !== false && tcm) { add(tcm, LF_HIDE_MAGIC_ID); info.hideMagic = true; }
+  // В картах опознанные синие вещи без нужных модов скрываем. Hide ставим ПОСЛЕ раздела NeverSink «Identified mods» (exoticmods):
+  // там он показывает вещи с топовыми модами (Merciless, of War, of the Sniper…). До 2.59.0 Hide стоял выше и прятал и их.
+  // Правила NeverSink, Fubgun и радара «синяя вещь хорошей базы» ниже уже не срабатывают. Белые базы под крафт не трогаем.
+  const exo = parsed.blocks.filter(b => b.type === "exoticmods").pop() || tcm;
+  if (c.hideMagicId !== false && exo) { add(exo, LF_SHOW_AMULET_LVL); add(exo, LF_HIDE_MAGIC_ID); info.hideMagic = true; }
   return { ins, info };
 }
 const NS_STRICT = ["0-SOFT", "1-REGULAR", "2-SEMI-STRICT", "3-STRICT", "4-VERY-STRICT", "5-UBER-STRICT", "6-UBER-PLUS-STRICT"];
@@ -6595,6 +6633,7 @@ const JOBS = [
   ["Сигналы", runSignals, () => 10],
   ["База крафта", collectCraftKb, () => 60],
   ["Базы poe2db", () => collectBaseCat(), () => 360],
+  ["Рецепты перековки", collectRuneforge, () => 360],
   ["Лутфильтр", lootJob, () => S.cfg.lootfilter.everyMin],
   ["Автообмен", autoShareJob, () => watchOn() ? WATCH_MIN.share : 30],
   ["Новое в 1.0", collectNewItems, () => watchOn() ? WATCH_MIN.ni : niHot() ? 20 : 120],
@@ -6815,7 +6854,7 @@ function guidesTidy() {
   const liveBySkill = {}; for (const a of archetypes()) { const v = S.videos[L(a.ids)[0]]; if (v?.skill) liveBySkill[`${v.cls || ""}|${v.skill.toLowerCase()}`] = a.archetype; }
   let n = 0;
   for (const [id, g] of Object.entries(S.guides)) { if (g.imported || g.archived || GB_BUSY[id]) continue;
-    const vids = L(g.videoIds).map(x => S.videos[x]).filter(Boolean), anyPost = vids.some(postPatch);
+    const vids = (g.combo ? L(g.videoIds) : [id]).map(x => S.videos[x]).filter(Boolean), anyPost = vids.some(postPatch);
     if (g.combo && g.topic === "build" && !live.has(id)) { const v = vids[0], to = v?.skill && liveBySkill[`${v.cls || ""}|${v.skill.toLowerCase()}`];
       if (to && comboId("build", to) !== id) { g.archived = `объединён с «${to}»`; g.mergedInto = comboId("build", to); n++; continue; } }
     if (!anyPost && vids.length) { g.archived = "сделан по видео до патча — изменения не учтены"; n++; } }
@@ -8389,7 +8428,7 @@ async function boot() {
 }
 document.addEventListener("toggle", e => { if (e.target?.id === "al-set") RXB.alOpen = e.target.open; if (e.target?.id === "ni-box") NIV.open = e.target.open; if (e.target?.id === "vt-box") VTV.open = e.target.open;
   if (e.target?.id === "vt-revbox" && !!S.cfg.vt?.revOpen !== e.target.open) { (S.cfg.vt ||= {}).revOpen = e.target.open; writeJson("config.json", S.cfg).catch(() => {}); render(); } }, true);
-window.__radar = { collectVaalTools, vtReview, vtKbChunks, collectNewItems, niFromPatches, niParsePopup, NIV, pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
+window.__radar = { RF, rfParse, runeforgeRows, runeforgeSignals, collectVaalTools, vtReview, vtKbChunks, collectNewItems, niFromPatches, niParsePopup, NIV, pnReportMd, treeProbePoe2db, openLotTrade, lotKey, tgRelevant, alertOff, relPublish, updUrl, bpFromBytes, unzipFiles, bpFromPob, bpFromInput, bpRussify, bpInstall, bpTreeIndex, BP, tabletMods, tabRegex, asQueueNew, autoSharePush, autoSharePull, asMakePack, asVerify, asSignKey, keyFingerprint, gzipText, gunzipText, asCardHtml, marketCollectClass, collectMarket, marketAnalysis, metaCraftCandidates, metaCraftSignals, makeShare, importShare, describeShare, exportShare, ytTranscript, decodePob, fetchMaterial, linksOf, htmlToMaterial, buildGuide, md5, signWbi, dictParse, S, lfMarketBases, TI, tiPath, treeMount, ruModLine, stashRegexHtml, collectTree, treeAnalyze, ascAnalyze, treeLoad, treeDiff, wayRegex, wayPropTerms, wayPropRuLearn, statRegex, rxTxt, RXB, pnParseForum, pnParseThread, pnHeuristic, patchAnalyze, collectPatchNotes, kbChunks, kbRecordConflicts, kbCorrFor, craftAsk, kbSaveNote, kbSearch, kbNotebookVideos, mkTop79Collect, mkShareMake, mkShareImport, mkShareStats, lfRadarBlocks, hiTopAll, archetypes, priceMovers, runSignals, collectNinja, collectYouTube, collectBilibili, collectReddit, collectTrade, analyze, http, start };
 if (!window.__RADAR_TEST__) boot();
 }
 </script>
